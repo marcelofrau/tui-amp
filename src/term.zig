@@ -168,7 +168,7 @@ pub const Cell = struct {
     }
 };
 
-// Powerline & Nerd Font glyph constants (single-cell glyphs)
+// Powerline & Font Awesome (Nerd Fonts BMP U+F000..U+F2FF) glyph constants
 pub const GLYPH_PL_RIGHT: u21 = 0xE0B0; // 
 pub const GLYPH_PL_LEFT: u21 = 0xE0B2; // 
 pub const GLYPH_PL_THIN_R: u21 = 0xE0B1; // 
@@ -177,22 +177,24 @@ pub const GLYPH_ROUND_R: u21 = 0xE0B4; // 
 pub const GLYPH_ROUND_L: u21 = 0xE0B6; // 
 pub const GLYPH_SLANT_L: u21 = 0xE0BA; // 
 pub const GLYPH_SLANT_R: u21 = 0xE0BC; // 
-pub const GLYPH_MUSIC: u21 = 0xF0388; // 󰎈
-pub const GLYPH_PLAY: u21 = 0x25B6; // ▶
-pub const GLYPH_STOP: u21 = 0x25A0; // ■
-pub const GLYPH_PREV: u21 = 0xF04AE; // 󰒮
-pub const GLYPH_NEXT: u21 = 0xF04AD; // 󰒭
-pub const GLYPH_EJECT: u21 = 0xF01E6; // 󰇦
-pub const GLYPH_VOL: u21 = 0xF057E; // 󰕾
-pub const GLYPH_MUTE: u21 = 0xF0581; // 󰖁
-pub const GLYPH_SHUFFLE: u21 = 0xF049D; // 󰒝
-pub const GLYPH_REPEAT: u21 = 0xF0456; // 󰑖
-pub const GLYPH_FOLDER: u21 = 0xF07B; // 
-pub const GLYPH_DRIVE: u21 = 0xF02CA; // 󰋊
-pub const GLYPH_FILE_AUDIO: u21 = 0xF001; // 
-pub const GLYPH_EQ: u21 = 0xF0E6E; // 󰹮
-pub const GLYPH_WAVE: u21 = 0xF147A; // 󱑺
-pub const GLYPH_DISC: u21 = 0xF05EE; // 󰗮
+pub const GLYPH_MUSIC: u21 = 0xF001; //  nf-fa-music
+pub const GLYPH_PLAY: u21 = 0xF04B; //  nf-fa-play
+pub const GLYPH_PAUSE: u21 = 0xF04C; //  nf-fa-pause
+pub const GLYPH_STOP: u21 = 0xF04D; //  nf-fa-stop
+pub const GLYPH_PREV: u21 = 0xF048; //  nf-fa-step_backward
+pub const GLYPH_NEXT: u21 = 0xF051; //  nf-fa-step_forward
+pub const GLYPH_EJECT: u21 = 0xF052; //  nf-fa-eject
+pub const GLYPH_VOL: u21 = 0xF028; //  nf-fa-volume_up
+pub const GLYPH_MUTE: u21 = 0xF026; //  nf-fa-volume_off
+pub const GLYPH_SHUFFLE: u21 = 0xF074; //  nf-fa-random
+pub const GLYPH_REPEAT: u21 = 0xF01E; //  nf-fa-repeat
+pub const GLYPH_FOLDER: u21 = 0xF07B; //  nf-fa-folder
+pub const GLYPH_FOLDER_OPEN: u21 = 0xF07C; //  nf-fa-folder_open
+pub const GLYPH_DRIVE: u21 = 0xF0A0; //  nf-fa-hdd_o
+pub const GLYPH_FILE_AUDIO: u21 = 0xF001; //  nf-fa-music
+pub const GLYPH_EQ: u21 = 0xF1DE; //  nf-fa-sliders
+pub const GLYPH_WAVE: u21 = 0xF080; //  nf-fa-bar_chart
+pub const GLYPH_DISC: u21 = 0xF0E7; //  nf-fa-bolt
 
 // 1/8th horizontal & vertical smooth bars
 pub const HBARS = [_]u21{ ' ', 0x258F, 0x258E, 0x258D, 0x258C, 0x258B, 0x258A, 0x2589, 0x2588 }; // ▏▎▍▌▋▊▉█

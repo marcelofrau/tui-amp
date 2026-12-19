@@ -340,11 +340,11 @@ fn drawMainDeck(
         term.setCell(lcd_x + 1, lcd_y + 1 + @as(i32, @intCast(ci)), clutter[ci], c_fg, th.lcd_bg, false);
     }
 
-    // Play state indicator glyph inside LCD
+    // Play state indicator glyph inside LCD (Font Awesome)
     const st = engine.getState();
     const st_char: u21 = switch (st) {
         .playing => term_mod.GLYPH_PLAY,
-        .paused => 0x2016, // ‖ crisp single-cell pause
+        .paused => term_mod.GLYPH_PAUSE,
         .stopped => term_mod.GLYPH_STOP,
     };
     const st_col = switch (st) {
@@ -531,40 +531,40 @@ fn drawMainDeck(
     view.hits.seek_bar = .{ .x = seek_x, .y = seek_y, .w = seek_w, .h = 1 };
     _ = term.putStr(x + w - 7, seek_y, 6, du_s, th.text_muted, th.chassis_bg, false);
 
-    // Row y+7: Classic Winamp Transport Deck — Sleek Rounded Powerline Chip Buttons!
+    // Row y+7: Classic Winamp Transport Deck — Font Awesome + Rounded Powerline Chips!
     const ty = y + 7;
     var tx = x + 2;
 
-    tx += drawChipButton(term, tx, ty, "󰒮", false, th, th.chassis_bg, &view.hits.btn_prev) + 1;
-    tx += drawChipButton(term, tx, ty, "▶", st == .playing, th, th.chassis_bg, &view.hits.btn_play) + 1;
-    tx += drawChipButton(term, tx, ty, "‖", st == .paused, th, th.chassis_bg, &view.hits.btn_pause) + 1;
-    tx += drawChipButton(term, tx, ty, "■", st == .stopped, th, th.chassis_bg, &view.hits.btn_stop) + 1;
-    tx += drawChipButton(term, tx, ty, "󰒭", false, th, th.chassis_bg, &view.hits.btn_next) + 2;
-    tx += drawChipButton(term, tx, ty, "󰇦 OPEN", browser_open, th, th.chassis_bg, &view.hits.btn_open) + 1;
+    tx += drawChipButton(term, tx, ty, "", false, th, th.chassis_bg, &view.hits.btn_prev) + 1;
+    tx += drawChipButton(term, tx, ty, "", st == .playing, th, th.chassis_bg, &view.hits.btn_play) + 1;
+    tx += drawChipButton(term, tx, ty, "", st == .paused, th, th.chassis_bg, &view.hits.btn_pause) + 1;
+    tx += drawChipButton(term, tx, ty, "", st == .stopped, th, th.chassis_bg, &view.hits.btn_stop) + 1;
+    tx += drawChipButton(term, tx, ty, "", false, th, th.chassis_bg, &view.hits.btn_next) + 2;
+    tx += drawChipButton(term, tx, ty, " OPEN", browser_open, th, th.chassis_bg, &view.hits.btn_open) + 1;
 
-    tx += drawChipButton(term, tx, ty, "󰒝 SHUF", playlist.shuffle, th, th.chassis_bg, &view.hits.btn_shuf) + 1;
+    tx += drawChipButton(term, tx, ty, " SHUF", playlist.shuffle, th, th.chassis_bg, &view.hits.btn_shuf) + 1;
     tx += drawChipButton(term, tx, ty, playlist.repeat.label(), playlist.repeat != .off, th, th.chassis_bg, &view.hits.btn_rep) + 1;
 
-    if (tx + 10 < x + w - 2) {
-        tx += drawChipButton(term, tx, ty, "󱑺 VIS", false, th, th.chassis_bg, &view.hits.btn_vis) + 1;
-    }
     if (tx + 9 < x + w - 2) {
-        tx += drawChipButton(term, tx, ty, "DEMO", engine.is_demo_active.load(.acquire), th, th.chassis_bg, &view.hits.btn_demo) + 1;
+        tx += drawChipButton(term, tx, ty, " VIS", false, th, th.chassis_bg, &view.hits.btn_vis) + 1;
+    }
+    if (tx + 10 < x + w - 2) {
+        tx += drawChipButton(term, tx, ty, " DEMO", engine.is_demo_active.load(.acquire), th, th.chassis_bg, &view.hits.btn_demo) + 1;
     }
     if (tx + 28 < x + w - 2) {
-        const help_w = 8; // ? HELP
-        const about_w = 9; // i ABOUT
-        const cfg_w = 8; //  CFG
+        const help_w = 8; //  HELP
+        const about_w = 9; //  ABOUT
+        const cfg_w = 7; //  CFG
         _ = drawChipButton(term, x + w - 2 - help_w - 1 - about_w - 1 - cfg_w, ty, " CFG", view.show_settings, th, th.chassis_bg, &view.hits.btn_settings);
-        _ = drawChipButton(term, x + w - 2 - help_w - 1 - about_w, ty, "i ABOUT", view.show_about, th, th.chassis_bg, &view.hits.btn_about);
-        _ = drawChipButton(term, x + w - 2 - help_w, ty, "? HELP", view.show_help, th, th.chassis_bg, &view.hits.btn_help);
-    } else if (tx + 19 < x + w - 2) {
+        _ = drawChipButton(term, x + w - 2 - help_w - 1 - about_w, ty, " ABOUT", view.show_about, th, th.chassis_bg, &view.hits.btn_about);
+        _ = drawChipButton(term, x + w - 2 - help_w, ty, " HELP", view.show_help, th, th.chassis_bg, &view.hits.btn_help);
+    } else if (tx + 18 < x + w - 2) {
         const help_w = 8;
-        const cfg_w = 8;
+        const cfg_w = 7;
         _ = drawChipButton(term, x + w - 2 - help_w - 1 - cfg_w, ty, " CFG", view.show_settings, th, th.chassis_bg, &view.hits.btn_settings);
-        _ = drawChipButton(term, x + w - 2 - help_w, ty, "? HELP", view.show_help, th, th.chassis_bg, &view.hits.btn_help);
+        _ = drawChipButton(term, x + w - 2 - help_w, ty, " HELP", view.show_help, th, th.chassis_bg, &view.hits.btn_help);
     } else if (tx + 9 < x + w - 2) {
-        _ = drawChipButton(term, x + w - 10, ty, "? HELP", view.show_help, th, th.chassis_bg, &view.hits.btn_help);
+        _ = drawChipButton(term, x + w - 10, ty, " HELP", view.show_help, th, th.chassis_bg, &view.hits.btn_help);
     }
 }
 
@@ -983,7 +983,7 @@ fn drawEqPanel(
 
     var pbuf: [48]u8 = undefined;
     const preset_name = dsp.EQ_PRESETS[eq.preset_idx % dsp.EQ_PRESETS.len].name;
-    const plbl = std.fmt.bufPrint(&pbuf, "󰹮 {s}", .{preset_name}) catch "PRESET";
+    const plbl = std.fmt.bufPrint(&pbuf, " {s}", .{preset_name}) catch "PRESET";
     const plen = drawChipButton(term, x + 3 + on_w, cy, plbl, false, th, th.chassis_bg, &view.hits.btn_eq_preset);
 
     // Selected band dB rounded chip
@@ -1161,11 +1161,11 @@ fn drawPlaylistPanel(
 
             term.fillRect(list_x, ry, list_w, 1, ' ', row_fg, row_bg);
 
-            // Clean Play / Pause / Stop icon on the active track (instead of animated mini-bars)
+            // Clean Font Awesome Play / Pause / Stop icon on the active track
             if (is_cur) {
                 const cur_glyph: u21 = switch (play_st) {
                     .playing => term_mod.GLYPH_PLAY,
-                    .paused => 0x2016, // ‖
+                    .paused => term_mod.GLYPH_PAUSE,
                     .stopped => term_mod.GLYPH_STOP,
                 };
                 const cur_col = if (play_st == .playing) th.text_highlight else th.playing_fg;
@@ -1194,15 +1194,15 @@ fn drawPlaylistPanel(
         }
     }
 
-    // Bottom Winamp-style Playlist Action Bar with Rounded Powerline Chips!
+    // Bottom Winamp-style Playlist Action Bar with Font Awesome + Rounded Powerline Chips!
     const fy = y + h - 1;
     var bx = x + 2;
-    bx += drawChipButton(term, bx, fy, "+ADD", false, th, th.chassis_bg, &view.hits.pl_btn_add) + 1;
-    bx += drawChipButton(term, bx, fy, "-REM", false, th, th.chassis_bg, &view.hits.pl_btn_rem) + 1;
-    bx += drawChipButton(term, bx, fy, "-DIR", false, th, th.chassis_bg, &view.hits.pl_btn_rem_dir) + 1;
-    bx += drawChipButton(term, bx, fy, "REM ALL", false, th, th.chassis_bg, &view.hits.pl_btn_clr) + 1;
-    if (bx + 10 < x + w - 1) {
-        bx += drawChipButton(term, bx, fy, "+12 DEMO", false, th, th.chassis_bg, &view.hits.pl_btn_demo) + 1;
+    bx += drawChipButton(term, bx, fy, " ADD", false, th, th.chassis_bg, &view.hits.pl_btn_add) + 1;
+    bx += drawChipButton(term, bx, fy, " REM", false, th, th.chassis_bg, &view.hits.pl_btn_rem) + 1;
+    bx += drawChipButton(term, bx, fy, " -DIR", false, th, th.chassis_bg, &view.hits.pl_btn_rem_dir) + 1;
+    bx += drawChipButton(term, bx, fy, " REM ALL", false, th, th.chassis_bg, &view.hits.pl_btn_clr) + 1;
+    if (bx + 11 < x + w - 1) {
+        bx += drawChipButton(term, bx, fy, " 12 DEMO", false, th, th.chassis_bg, &view.hits.pl_btn_demo) + 1;
     }
     if (bx + 16 < x + w - 1) {
         _ = term.putStr(bx, fy, x + w - bx - 1, " [Del]Rem [Shift+Del]RemAll", th.text_muted, th.chassis_bg, false);
@@ -1224,9 +1224,9 @@ fn drawStatusBar(
     var cx = x;
     const st = engine.getState();
     const st_txt = switch (st) {
-        .playing => " ▶ PLAYING ",
-        .paused => " ‖ PAUSED ",
-        .stopped => " ■ STOPPED ",
+        .playing => "  PLAYING ",
+        .paused => "  PAUSED ",
+        .stopped => "  STOPPED ",
     };
     const st_bg = switch (st) {
         .playing => th.btn_active_bg,
@@ -1286,20 +1286,20 @@ fn drawBrowserModal(term: *Terminal, view: *AppView, browser: *pl_mod.FileBrowse
         (if (builtin.os.tag == .windows) "MY COMPUTER // WINDOWS DRIVES (Select a drive root)" else "SYSTEM ROOTS & MOUNTED VOLUMES (Select a mount)")
     else
         browser.cwd_path;
-    const btns_w: i32 = 50;
+    const btns_w: i32 = 57;
     _ = term.putStr(mx + 2, my + 1, @max(10, mw - btns_w - 4), path_display, th.lcd_accent, th.chassis_bg, true);
 
     var bx = mx + mw - 2;
-    bx -= 7; // CLOSE
-    _ = drawChipButton(term, bx, my + 1, "CLOSE", false, th, th.chassis_bg, &view.hits.br_btn_close);
-    bx -= 10; // REM ALL + gap
-    _ = drawChipButton(term, bx, my + 1, "REM ALL", false, th, th.chassis_bg, &view.hits.br_btn_clr_all);
-    bx -= 11; // -REM DIR + gap
-    _ = drawChipButton(term, bx, my + 1, "-REM DIR", false, th, th.chassis_bg, &view.hits.br_btn_rem_dir);
-    bx -= 11; // +ADD DIR + gap
-    _ = drawChipButton(term, bx, my + 1, "+ADD DIR", false, th, th.chassis_bg, &view.hits.br_btn_add_dir);
-    bx -= 11; // 󰋊 DRIVES + gap
-    _ = drawChipButton(term, bx, my + 1, "󰋊 DRIVES", browser.in_drives_view, th, th.chassis_bg, &view.hits.br_btn_drives);
+    bx -= 9; //  CLOSE
+    _ = drawChipButton(term, bx, my + 1, " CLOSE", false, th, th.chassis_bg, &view.hits.br_btn_close);
+    bx -= 12; //  REM ALL + gap
+    _ = drawChipButton(term, bx, my + 1, " REM ALL", false, th, th.chassis_bg, &view.hits.br_btn_clr_all);
+    bx -= 12; //  REM DIR + gap
+    _ = drawChipButton(term, bx, my + 1, " REM DIR", false, th, th.chassis_bg, &view.hits.br_btn_rem_dir);
+    bx -= 12; //  ADD DIR + gap
+    _ = drawChipButton(term, bx, my + 1, " ADD DIR", false, th, th.chassis_bg, &view.hits.br_btn_add_dir);
+    bx -= 11; //  DRIVES + gap
+    _ = drawChipButton(term, bx, my + 1, " DRIVES", browser.in_drives_view, th, th.chassis_bg, &view.hits.br_btn_drives);
 
     const lx = mx + 2;
     const ly = my + 2;
@@ -1365,12 +1365,12 @@ fn drawRecursivePromptModal(term: *Terminal, view: *AppView, th: *const Theme, w
     _ = term.putStr(mx + 3, my + 3, mw - 6, sub_s, th.text_highlight, th.lcd_bg, true);
     _ = term.putStr(mx + 3, my + 4, mw - 6, " [R / Enter] Include Subfolders   [F] This Folder Only   [Esc] Cancel", th.text_muted, th.lcd_bg, false);
 
-    // Centered Rounded Powerline Chip Action Buttons
+    // Centered Font Awesome + Rounded Powerline Chip Action Buttons
     const by = my + 7;
     var bx = mx + 3;
-    bx += drawChipButton(term, bx, by, "󰉓 RECURSIVE [R]", true, th, th.chassis_bg, &view.hits.confirm_btn_recursive) + 2;
-    bx += drawChipButton(term, bx, by, "󰉋 THIS FOLDER ONLY [F]", false, th, th.chassis_bg, &view.hits.confirm_btn_flat) + 2;
-    _ = drawChipButton(term, bx, by, "CANCEL", false, th, th.chassis_bg, &view.hits.confirm_btn_cancel);
+    bx += drawChipButton(term, bx, by, " RECURSIVE [R]", true, th, th.chassis_bg, &view.hits.confirm_btn_recursive) + 2;
+    bx += drawChipButton(term, bx, by, " THIS FOLDER ONLY [F]", false, th, th.chassis_bg, &view.hits.confirm_btn_flat) + 2;
+    _ = drawChipButton(term, bx, by, " CANCEL", false, th, th.chassis_bg, &view.hits.confirm_btn_cancel);
 }
 
 fn drawHelpModal(term: *Terminal, th: *const Theme, w: i32, h: i32) void {
@@ -1468,12 +1468,12 @@ fn drawAboutModal(term: *Terminal, view: *const AppView, th: *const Theme, w: i3
     var ry = banner_y + banner_h + 1;
     if (ry < my + mh - 2) {
         var px = mx + 2;
-        px += term.drawRoundedChip(px, ry, " 󰀄 Marcelo Frau ", th.pill_primary_fg, th.pill_primary_bg, th.chassis_bg, true) + 1;
+        px += term.drawRoundedChip(px, ry, "  Marcelo Frau ", th.pill_primary_fg, th.pill_primary_bg, th.chassis_bg, true) + 1;
         if (px + 20 < mx + mw - 2) {
             px += term.drawRoundedChip(px, ry, "  @marcelofrau ", th.pill_secondary_fg, th.pill_secondary_bg, th.chassis_bg, true) + 1;
         }
         if (px + 13 < mx + mw - 2) {
-            _ = term.drawRoundedChip(px, ry, " 󰿃 GPL-3.0 ", th.btn_active_fg, th.btn_active_bg, th.chassis_bg, true);
+            _ = term.drawRoundedChip(px, ry, "  GPL-3.0 ", th.btn_active_fg, th.btn_active_bg, th.chassis_bg, true);
         }
     }
 
@@ -1541,11 +1541,11 @@ fn drawSettingsModal(
     term.drawBevelBox(mx, my, mw, mh, th.chassis_bg, th.bevel_hi, th.bevel_lo);
     drawTitleBar(term, th, mx + 1, my, mw - 2, "TUI-AMP // PREFERENCES & SETTINGS", "[ESC/F4] CLOSE", true);
 
-    // Top action bar: SAVE NOW | RESET DEFAULTS | CLOSE
+    // Top action bar: SAVE NOW | RESET DEFAULTS | CLOSE (Font Awesome)
     var bx = mx + 2;
-    bx += drawChipButton(term, bx, my + 1, "󰆓 SAVE NOW", true, th, th.chassis_bg, &view.hits.cfg_btn_save) + 1;
-    bx += drawChipButton(term, bx, my + 1, "󰑓 RESET DEFAULTS", false, th, th.chassis_bg, &view.hits.cfg_btn_reset) + 1;
-    _ = drawChipButton(term, mx + mw - 9, my + 1, "CLOSE", false, th, th.chassis_bg, &view.hits.cfg_btn_close);
+    bx += drawChipButton(term, bx, my + 1, " SAVE NOW", true, th, th.chassis_bg, &view.hits.cfg_btn_save) + 1;
+    bx += drawChipButton(term, bx, my + 1, " RESET DEFAULTS", false, th, th.chassis_bg, &view.hits.cfg_btn_reset) + 1;
+    _ = drawChipButton(term, mx + mw - 11, my + 1, " CLOSE", false, th, th.chassis_bg, &view.hits.cfg_btn_close);
 
     // Settings list recessed LCD
     const lx = mx + 2;
@@ -1593,7 +1593,7 @@ fn drawSettingsModal(
         const row_fg = if (is_sel) th.sel_fg else th.text_primary;
 
         term.fillRect(lx + 1, ry, lw - 2, 1, ' ', row_fg, row_bg);
-        _ = term.putStr(lx + 2, ry, 2, if (is_sel) "▶" else " ", th.text_highlight, row_bg, true);
+        _ = term.putStr(lx + 2, ry, 2, if (is_sel) "" else " ", th.text_highlight, row_bg, true);
         _ = term.putStr(lx + 4, ry, lw - 32, labels[idx], row_fg, row_bg, is_sel);
 
         var is_bool_on: ?bool = null;

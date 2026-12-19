@@ -37,9 +37,9 @@ pub const RepeatMode = enum(u8) {
 
     pub fn label(self: RepeatMode) []const u8 {
         return switch (self) {
-            .off => "REP:OFF",
-            .all => "REP:ALL",
-            .one => "REP:ONE",
+            .off => " REP:OFF",
+            .all => " REP:ALL",
+            .one => " REP:1",
         };
     }
 };
