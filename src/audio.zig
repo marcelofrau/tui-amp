@@ -132,6 +132,8 @@ pub const AudioEngine = struct {
     balance_i: std.atomic.Value(i32) = .init(0),
     muted: std.atomic.Value(bool) = .init(false),
     is_demo_active: std.atomic.Value(bool) = .init(false),
+    is_midi_active: std.atomic.Value(bool) = .init(false),
+    midi_engine: std.atomic.Value(u8) = .init(@intFromEnum(midi.MidiEngine.opl3_sb16)),
     subsong_idx: std.atomic.Value(u32) = .init(0),
 
     // Command & snapshot mutex
@@ -273,6 +275,26 @@ pub const AudioEngine = struct {
 
     pub fn getSubsong(self: *AudioEngine) u32 {
         return self.subsong_idx.load(.acquire);
+    }
+
+    pub fn getMidiEngine(self: *AudioEngine) midi.MidiEngine {
+        return midi.MidiEngine.fromInt(self.midi_engine.load(.acquire));
+    }
+
+    pub fn setMidiEngine(self: *AudioEngine, eng: midi.MidiEngine) void {
+        const prev = self.getMidiEngine();
+        self.midi_engine.store(@intFromEnum(eng), .release);
+        if (self.is_midi_active.load(.acquire)) {
+            self.setBackendLabel(eng.badge());
+            // Switching to/from External TiMidity requires reloading the MIDI stream at current position
+            if ((prev == .external_sf) != (eng == .external_sf)) {
+                self.seekTo(self.getPositionSec());
+            }
+        }
+    }
+
+    pub fn isMidiPlaying(self: *AudioEngine) bool {
+        return self.is_midi_active.load(.acquire);
     }
 
     pub fn togglePause(self: *AudioEngine) void {
@@ -668,15 +690,26 @@ pub const AudioEngine = struct {
                 return false;
             },
             .midi => {
-                // Native pure-Zig General MIDI OPL2/FM synthesizer (zero external dependencies!)
+                // Multi-flavor MIDI synth engine (OPL3 SB16 / OPL2 AdLib / Genesis YM2612 / NES 8-Bit / MT-32 / SC-55 / External)
                 self.killDecoder();
+                const eng = self.getMidiEngine();
+                if (eng == .external_sf) {
+                    if (self.trySpawnTimidity(path, start_sec)) {
+                        self.is_midi_active.store(true, .release);
+                        self.setBackendLabel("MIDI:SF2");
+                        return true;
+                    }
+                    self.setErrorMsg("timidity not in PATH — using built-in SC-55 Hi-Fi MIDI engine");
+                }
                 if (midi.MidiPlayer.loadFile(self.gpa, self.io, path)) |mp_init| {
                     var mp = mp_init;
+                    mp.setEngine(eng);
                     if (start_sec > 0.0) mp.seekSeconds(start_sec);
                     self.midi_player = mp;
                     self.current_is_midi = true;
                     self.is_demo_active.store(true, .release);
-                    self.setBackendLabel("MIDI-FM");
+                    self.is_midi_active.store(true, .release);
+                    self.setBackendLabel(if (eng == .external_sf) "MIDI:SC55" else eng.badge());
                     return true;
                 } else |_| {}
                 // Fallback to external decoders if file is a non-standard MIDI variant
@@ -936,6 +969,7 @@ pub const AudioEngine = struct {
                 self.eq.resetFilterStates();
                 self.analyzer.clear();
                 self.is_demo_active.store(false, .release);
+                self.is_midi_active.store(false, .release);
                 self.position_ms.store(0, .release);
             },
             .play_demo => {
@@ -949,6 +983,7 @@ pub const AudioEngine = struct {
                 self.current_demo_idx = demo_idx;
                 self.current_subsong = 0;
                 self.is_demo_active.store(true, .release);
+                self.is_midi_active.store(false, .release);
                 self.fm.reset(demo_idx);
                 if (seek_sec > 0.0) self.fm.seekSeconds(seek_sec);
                 self.eq.resetFilterStates();
@@ -964,6 +999,7 @@ pub const AudioEngine = struct {
                 self.current_is_demo = false;
                 self.current_subsong = subsong;
                 self.is_demo_active.store(false, .release);
+                self.is_midi_active.store(false, .release);
                 @memcpy(self.current_path_buf[0..path_len], path_copy[0..path_len]);
                 self.current_path_len = path_len;
                 self.eq.resetFilterStates();
@@ -980,8 +1016,15 @@ pub const AudioEngine = struct {
                     self.fm.seekSeconds(seek_sec);
                     self.position_ms.store(@intFromFloat(self.fm.currentSeconds() * 1000.0), .release);
                 } else if (self.current_is_midi and self.midi_player != null) {
-                    self.midi_player.?.seekSeconds(seek_sec);
-                    self.position_ms.store(@intFromFloat(self.midi_player.?.currentSeconds() * 1000.0), .release);
+                    const eng = self.getMidiEngine();
+                    if (eng == .external_sf and self.current_path_len > 0) {
+                        _ = self.spawnBestDecoder(self.current_path_buf[0..self.current_path_len], seek_sec, self.current_subsong);
+                        self.position_ms.store(@intFromFloat(seek_sec * 1000.0), .release);
+                    } else {
+                        self.midi_player.?.setEngine(eng);
+                        self.midi_player.?.seekSeconds(seek_sec);
+                        self.position_ms.store(@intFromFloat(self.midi_player.?.currentSeconds() * 1000.0), .release);
+                    }
                 } else if (self.current_path_len > 0) {
                     _ = self.spawnBestDecoder(self.current_path_buf[0..self.current_path_len], seek_sec, self.current_subsong);
                     self.position_ms.store(@intFromFloat(seek_sec * 1000.0), .release);
@@ -1017,6 +1060,8 @@ pub const AudioEngine = struct {
             self.position_ms.store(@intFromFloat(self.fm.currentSeconds() * 1000.0), .release);
         } else if (self.current_is_midi and self.midi_player != null) {
             const mp = &self.midi_player.?;
+            // Hot-swap MIDI synth engine live with zero audio interruption!
+            mp.setEngine(self.getMidiEngine());
             const ok = mp.renderStereo(&left_f, &right_f);
             if (!ok) eof = true;
             self.mutex.lockUncancelable(self.io);

@@ -4,6 +4,7 @@ const term_mod = @import("term.zig");
 const themes = @import("themes.zig");
 const dsp = @import("dsp.zig");
 const audio = @import("audio.zig");
+const midi = @import("midi.zig");
 const pl_mod = @import("playlist.zig");
 const formats = @import("formats.zig");
 const config = @import("config.zig");
@@ -71,6 +72,7 @@ pub const HitMap = struct {
     btn_demo: Rect = .{},
     btn_sub_prev: Rect = .{},
     btn_sub_next: Rect = .{},
+    btn_midi_engine: Rect = .{},
     time_lcd: Rect = .{},
     seek_bar: Rect = .{},
     vol_bar: Rect = .{},
@@ -99,7 +101,7 @@ pub const HitMap = struct {
     cfg_btn_close: Rect = .{},
 };
 
-pub const SETTINGS_COUNT: usize = 15;
+pub const SETTINGS_COUNT: usize = 16;
 
 pub const PendingAddDir = struct {
     active: bool = false,
@@ -451,6 +453,11 @@ fn drawMainDeck(
             const sub_s = std.fmt.bufPrint(&spec_buf, "SUB #{d:0>2}", .{sub_num}) catch "SUB #01";
             bx += term.drawRoundedChip(bx, y + 4, sub_s, th.text_highlight, th.lcd_bg, th.chassis_bg, true);
             bx += drawChipButton(term, bx, y + 4, "+", false, th, th.chassis_bg, &view.hits.btn_sub_next) + 1;
+        } else if (engine.isMidiPlaying()) {
+            const eng_lbl = engine.getMidiEngine().badge();
+            if (bx + @as(i32, @intCast(eng_lbl.len)) + 3 < rx_area + rw_area) {
+                bx += drawChipButton(term, bx, y + 4, eng_lbl, true, th, th.chassis_bg, &view.hits.btn_midi_engine) + 1;
+            }
         } else {
             var b_buf: [24]u8 = undefined;
             const b_lbl = engine.getActiveBackend(&b_buf);
@@ -1261,7 +1268,7 @@ fn drawStatusBar(
 
     // Right-aligned Powerline rounded version chip
     if (w >= 90) {
-        _ = term.drawRoundedChip(x + w - 11, y, " v1.1.1 ", th.pill_secondary_fg, th.pill_secondary_bg, th.bg_outer, true);
+        _ = term.drawRoundedChip(x + w - 11, y, " v1.2.0 ", th.pill_secondary_fg, th.pill_secondary_bg, th.bg_outer, true);
     }
 }
 
@@ -1386,6 +1393,7 @@ fn drawHelpModal(term: *Terminal, th: *const Theme, w: i32, h: i32) void {
         "  VISUALIZERS, TRACKER & THEMES",
         "    V or 1 / 2 / 3 / 4   Switch Vis (Winamp FFT, AdTracker, Scope, Waterfall)",
         "    T                    Cycle 6 Skins (Gunmetal, Winamp, AdTracker, RAD, Synth, P31)",
+        "    Y / Shift+Y          Hot-Swap MIDI Synth (OPL3/OPL2/Genesis/NES/MT-32/SC-55/SF2)",
         "    E / P                Toggle 10-Band EQ / Cycle EQ Presets",
         "    Tab                  Switch focus between Playlist & 10-Band EQ Faders",
         "",
@@ -1451,7 +1459,7 @@ fn drawAboutModal(term: *Terminal, view: *const AppView, th: *const Theme, w: i3
     // Animated mini VU pulse bar under the logo inside the LCD
     const sub_y = banner_y + 5;
     if (sub_y < my + mh - 2) {
-        const sub_txt = " v1.1.1  •  Winamp 2.9x + AdTracker II / RAD Player in your Terminal ";
+        const sub_txt = " v1.2.0  •  Winamp 2.9x + AdTracker II / RAD Player in your Terminal ";
         const sub_ox = banner_x + @max(1, @divTrunc(banner_w - @as(i32, @intCast(sub_txt.len)), 2));
         _ = term.putStr(sub_ox, sub_y, banner_w - 2, sub_txt, th.text_highlight, th.lcd_bg, true);
     }
@@ -1487,7 +1495,7 @@ fn drawAboutModal(term: *Terminal, view: *const AppView, th: *const Theme, w: i3
             }, .accent = false },
             .{ .key = "DECODERS   ", .val = "Built-in GM MIDI FM Synth + FFmpeg/openmpt/gme + vgmstream + zxtune", .accent = false },
             .{ .key = "DSP & VIS  ", .val = "10-Band Biquad EQ, Radix-2 Cooley-Tukey FFT, Stereo VU & Phase", .accent = false },
-            .{ .key = "FM SYNTH   ", .val = "Built-in 48-Voice GM MIDI + 8-Ch OPL2/RAD/FT2 (12 Original Tracks)", .accent = false },
+            .{ .key = "FM SYNTH   ", .val = "6 MIDI Engines (OPL3/OPL2/YM2612/NES/MT-32/SC-55) + 12 OPL2 Tracks", .accent = false },
             .{ .key = "FONTS / UI ", .val = "Nerd Fonts + Powerline Chevrons + 2x4 Braille Sub-pixel Canvas", .accent = false },
             .{ .key = "INSPIRATION", .val = "Nullsoft Winamp 2.9x, AdTracker II (DOS OPL2), RAD & FastTracker II", .accent = true },
         };
@@ -1559,6 +1567,7 @@ fn drawSettingsModal(
     const labels = [SETTINGS_COUNT][]const u8{
         "Theme / Retro Skin",
         "Visualizer Mode",
+        "MIDI Synth Engine (Hot-Swap: Y)",
         "Auto-Resume Playback on Startup",
         "Remember Last Track Position",
         "Remember Last Playlist (M3U8)",
@@ -1591,48 +1600,49 @@ fn drawSettingsModal(
         const val_str: []const u8 = switch (idx) {
             0 => themes.themes[view.theme_idx % themes.themes.len].name,
             1 => view.vis_mode.label(),
-            2 => blk: {
+            2 => midi.MidiEngine.fromInt(settings.midi_engine).name(),
+            3 => blk: {
                 is_bool_on = settings.auto_resume;
                 break :blk if (settings.auto_resume) "ON" else "OFF";
             },
-            3 => blk: {
+            4 => blk: {
                 is_bool_on = settings.remember_position;
                 break :blk if (settings.remember_position) "ON" else "OFF";
             },
-            4 => blk: {
+            5 => blk: {
                 is_bool_on = settings.remember_playlist;
                 break :blk if (settings.remember_playlist) "ON" else "OFF";
             },
-            5 => blk: {
+            6 => blk: {
                 is_bool_on = settings.auto_load_demos;
                 break :blk if (settings.auto_load_demos) "ON" else "OFF";
             },
-            6 => blk: {
+            7 => blk: {
                 is_bool_on = eq.enabled;
                 break :blk if (eq.enabled) "ON" else "BYPASS";
             },
-            7 => dsp.EQ_PRESETS[eq.preset_idx % dsp.EQ_PRESETS.len].name,
-            8 => std.fmt.bufPrint(&vbuf, "{d} sec", .{settings.seek_step_sec}) catch "5 sec",
-            9 => switch (settings.marquee_speed) {
+            8 => dsp.EQ_PRESETS[eq.preset_idx % dsp.EQ_PRESETS.len].name,
+            9 => std.fmt.bufPrint(&vbuf, "{d} sec", .{settings.seek_step_sec}) catch "5 sec",
+            10 => switch (settings.marquee_speed) {
                 0 => "OFF (Static)",
                 1...5 => "Slow",
                 6...10 => "Classic",
                 else => "Fast",
             },
-            10 => blk: {
+            11 => blk: {
                 is_bool_on = settings.vu_peak_hold;
                 break :blk if (settings.vu_peak_hold) "ON" else "OFF";
             },
-            11 => std.fmt.bufPrint(&vbuf, "{d} FPS", .{settings.fps_cap}) catch "60 FPS",
-            12 => blk: {
+            12 => std.fmt.bufPrint(&vbuf, "{d} FPS", .{settings.fps_cap}) catch "60 FPS",
+            13 => blk: {
                 is_bool_on = view.show_eq;
                 break :blk if (view.show_eq) "SHOWN" else "HIDDEN";
             },
-            13 => blk: {
+            14 => blk: {
                 is_bool_on = view.show_pl;
                 break :blk if (view.show_pl) "SHOWN" else "HIDDEN";
             },
-            14 => if (view.show_remaining) "Remaining (-MM:SS)" else "Elapsed (MM:SS)",
+            15 => if (view.show_remaining) "Remaining (-MM:SS)" else "Elapsed (MM:SS)",
             else => "",
         };
 

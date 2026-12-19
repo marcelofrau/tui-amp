@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 const dsp = @import("dsp.zig");
 const pl_mod = @import("playlist.zig");
 const synth = @import("synth.zig");
+const midi = @import("midi.zig");
 const themes = @import("themes.zig");
 
 pub const Settings = struct {
@@ -22,6 +23,7 @@ pub const Settings = struct {
     remember_playlist: bool = true,
     auto_load_demos: bool = true,
     seek_step_sec: u32 = 5, // 1, 2, 5, 10, 15, 30
+    midi_engine: u8 = 0, // 0=OPL3, 1=OPL2, 2=Genesis YM2612, 3=NES 8-Bit, 4=MT-32, 5=SC-55, 6=External
 
     // Audio & EQ State
     volume: u32 = 82,
@@ -213,6 +215,8 @@ pub const ConfigStore = struct {
                 s.auto_load_demos = parseBool(val, s.auto_load_demos);
             } else if (std.mem.eql(u8, key, "seek_step_sec")) {
                 s.seek_step_sec = std.math.clamp(std.fmt.parseInt(u32, val, 10) catch s.seek_step_sec, 1, 60);
+            } else if (std.mem.eql(u8, key, "midi_engine")) {
+                s.midi_engine = @intCast((std.fmt.parseInt(u8, val, 10) catch s.midi_engine) % midi.MidiEngine.COUNT);
             } else if (std.mem.eql(u8, key, "volume")) {
                 s.volume = std.math.clamp(std.fmt.parseInt(u32, val, 10) catch s.volume, 0, 100);
             } else if (std.mem.eql(u8, key, "balance")) {
@@ -269,6 +273,7 @@ pub const ConfigStore = struct {
         appendFmt(&out, a, &line_buf, "remember_playlist={d}\n", .{@intFromBool(s.remember_playlist)});
         appendFmt(&out, a, &line_buf, "auto_load_demos={d}\n", .{@intFromBool(s.auto_load_demos)});
         appendFmt(&out, a, &line_buf, "seek_step_sec={d}\n", .{s.seek_step_sec});
+        appendFmt(&out, a, &line_buf, "midi_engine={d}\n", .{s.midi_engine});
 
         appendFmt(&out, a, &line_buf, "volume={d}\n", .{s.volume});
         appendFmt(&out, a, &line_buf, "balance={d}\n", .{s.balance});

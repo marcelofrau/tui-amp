@@ -64,7 +64,7 @@ TUI-AMP includes a **built-in 48-voice General MIDI FM/OPL2 synthesizer** (zero 
 | **Classic Trackers (45+)** | `MOD`, `XM`, `S3M`, `IT`, `MPTM`, `MED/MMD0-3`, `STM`, `MTM`, `669`, `OKT`, `FAR`, `ULT`, `AMF`, `AMS`, `DSM`, `GDM`, `UMX`, `PTM`, `PSM`, `J2B`, `DBM`, `DIGI`, `DTM`, `DM`, `MDL`, `MO3`, `MT2`, `PLM`, `SFX`, `STK`, `WOW`, `IMF` | `FFmpeg (libopenmpt)` |
 | **8-bit / 16-bit Consoles** | **NES** (`.nsf/.nsfe`), **SNES** (`.spc`), **Game Boy** (`.gbs`), **Mega Drive / Genesis / SMS** (`.vgm/.vgz/.gym`), **PC Engine** (`.hes`), **MSX** (`.kss`), **ZX Spectrum** (`.ay`), **Atari 8-bit** (`.sap`) | `FFmpeg (libgme)` |
 | **32-bit / 64-bit / Modern Consoles** | **PS1** (`.xa/.str/.vag/.vb/.spu`), **PS2/PS3/PSP/Vita** (`.svag/.ads/.ss2/.vpk/.msf/.xvag/.at3/.at9`), **GameCube/Wii/Wii U/3DS/Switch** (`.brstm/.bfstm/.bcstm/.bwstm/.bwav/.dsp/.hps/.ast/.rsd/.idsp/.mca`), **Dreamcast/CRI** (`.adx/.ahx/.aix/.dcstr`), **Xbox** (`.xwb/.xwma`), **Wwise/FMOD** (`.wem/.fsb/.bank`) | `vgmstream-cli` / `FFmpeg` |
-| **Native Built-in MIDI (Zero Deps)** | **Standard MIDI Files** (`.mid`, `.midi`, `.kar`) & **RIFF MIDI** (`.rmi`) — 48-voice polyphonic GM FM/OPL2 synth + Channel 10 Drum Kit + live AdTracker notes | **Built-in (`MIDI-FM`)** |
+| **Native Built-in MIDI (6 Live Engines)** | **Standard MIDI** (`.mid`, `.midi`, `.kar`) & **RIFF MIDI** (`.rmi`) — Live hot-swappable (`Y`) across **OPL3 SB16**, **OPL2 AdLib**, **Sega Genesis YM2612**, **NES 8-Bit Chip**, **Roland MT-32 LA**, **SC-55 Hi-Fi + Reverb**, or **External TiMidity/SF2** | **Built-in (`MIDI:*`)** |
 | **Emulated CPU Console Rips & Retro** | **PS1** (`.psf/.minipsf`), **PS2** (`.psf2`), **N64** (`.usf/.miniusf`), **GBA** (`.gsf`), **NDS** (`.2sf`), **Saturn** (`.ssf`), **Dreamcast** (`.minidsf`), **C64** (`.sid`), **AdLib OPL2** (`.rad/.a2m/.dro/.hsc/.d00/.cmf/.rol`), **Amiga/ST/ZX** (`.hvl/.tfmx/.ym/.sndh/.pt3/.vtx`) | `zxtune123` / `sidplayfp` |
 
 ### 6 Curated Retro Themes (`T`)
@@ -155,6 +155,7 @@ zig build test
 | `[` / `]` | Stereo Balance Left / Right |
 | `V` or `1` `2` `3` `4` | Switch Visualizer (`Winamp FFT`, `AdTracker II`, `CRT Scope`, `Waterfall`) |
 | `T` | Cycle 6 Retro Themes |
+| `Y` / `Shift+Y` | **Hot-Swap MIDI Synth Engine live** (`OPL3 SB16` / `OPL2 AdLib` / `Genesis YM2612` / `NES 8-Bit` / `MT-32 LA` / `SC-55 Hi-Fi` / `External SF2`) |
 | `E` / `P` | Toggle 10-Band EQ / Cycle EQ Presets |
 | `Tab` | Switch Focus between Playlist & 10-Band EQ Faders |
 | `R` / `F` | Cycle Repeat (`OFF` / `ALL` / `ONE`) / Toggle Shuffle |
@@ -187,7 +188,7 @@ tui-amp/
     ├── themes.zig      # 6 retro TrueColor palettes & continuous VU gradients
     ├── dsp.zig         # 10-band stereo biquad EQ, Radix-2 FFT, VU/Peak-Hold, Phase & Tracker analyzer
     ├── synth.zig       # Pure-Zig 8-channel OPL2 / RAD / FT2 FM synthesizer (12 tracks)
-    ├── midi.zig        # Pure-Zig SMF/RIFF MIDI parser & 48-voice GM FM/OPL2 synthesizer
+    ├── midi.zig        # Pure-Zig SMF/RIFF MIDI parser & 6-engine synth (OPL3/OPL2/YM2612/NES/MT-32/SC-55)
     ├── audio.zig       # Cross-platform audio (WinMM / PulseAudio / WSLg / PipeWire / ALSA / macOS) + Decoders
     ├── config.zig      # Persistent Winamp-style config.ini & playlist.m3u8 (%APPDATA% / XDG / macOS App Support)
     ├── formats.zig     # Universal 165+ format registry & platform badges (Modern/Trackers/Consoles)

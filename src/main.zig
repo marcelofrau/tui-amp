@@ -49,13 +49,13 @@ pub fn main(init: std.process.Init) !void {
 
     if (show_cli_help) {
         const help_txt =
-            \\TUI-AMP v1.1.1 — Winamp + AdTracker II / RAD Terminal Music Player (Zig)
+            \\TUI-AMP v1.2.0 — Winamp + AdTracker II / RAD Terminal Music Player (Zig)
             \\
             \\Usage:
             \\  tui-amp [files or folders...]
             \\  tui-amp --demo
             \\
-            \\Supported formats (165+ via Built-in MIDI/FM Synth + FFmpeg/openmpt/gme + vgmstream + zxtune123):
+            \\Supported formats (165+ via 6-Engine Built-in MIDI Synth + FFmpeg/openmpt/gme + vgmstream + zxtune123):
             \\  Modern/Hi-Res: FLAC, WAV, AIFF, ALAC, WV, APE, TTA, TAK, SHN, DSD, QOA, LC3, MP3, OGG, OPUS, M4A, AAC, WMA
             \\  Trackers:      MOD, XM, S3M, IT, MPTM, MED, STM, MTM, 669, OKT, FAR, ULT, AMF, UMX, J2B, MO3, PSM...
             \\  Consoles:      NES(NSF), SNES(SPC), GB(GBS), Mega Drive(VGM/VGZ/GYM), PS1(PSF/XA/STR/VAG), PS2/3/PSP,
@@ -237,6 +237,7 @@ fn applySettingsToApp(
     engine.setVolume(@intCast(s.volume));
     engine.setBalance(s.balance);
     engine.muted.store(s.muted, .release);
+    engine.setMidiEngine(midi.MidiEngine.fromInt(s.midi_engine));
 
     playlist.shuffle = s.shuffle;
     playlist.repeat = @enumFromInt(s.repeat % 3);
@@ -269,6 +270,7 @@ fn syncSettingsFromApp(
     s.volume = engine.getVolume();
     s.balance = engine.getBalance();
     s.muted = engine.isMuted();
+    s.midi_engine = @intFromEnum(engine.getMidiEngine());
 
     s.shuffle = playlist.shuffle;
     s.repeat = @intFromEnum(playlist.repeat);
@@ -354,8 +356,8 @@ fn handleKey(
             .down => {
                 if (view.settings_selected + 1 < ui.SETTINGS_COUNT) view.settings_selected += 1;
             },
-            .left => adjustSettingItem(view.settings_selected, -1, settings, view, eq),
-            .right, .enter => adjustSettingItem(view.settings_selected, 1, settings, view, eq),
+            .left => adjustSettingItem(view.settings_selected, -1, settings, view, eq, engine),
+            .right, .enter => adjustSettingItem(view.settings_selected, 1, settings, view, eq, engine),
             .char => {
                 const raw: u8 = if (ke.ch < 128) @intCast(ke.ch) else 0;
                 const c = std.ascii.toLower(raw);
@@ -367,7 +369,7 @@ fn handleKey(
                 } else if (c == 'k') {
                     if (view.settings_selected > 0) view.settings_selected -= 1;
                 } else if (c == ' ') {
-                    adjustSettingItem(view.settings_selected, 1, settings, view, eq);
+                    adjustSettingItem(view.settings_selected, 1, settings, view, eq, engine);
                 } else if (c == 's') {
                     persistState(store, settings, view, eq, engine, playlist, browser);
                     view.setToast("Settings & playlist saved to config.ini!");
@@ -705,6 +707,14 @@ fn handleKey(
                     var b: [64]u8 = undefined;
                     view.setToast(std.fmt.bufPrint(&b, "Theme: {s}", .{view.theme().name}) catch "Theme");
                 },
+                'y' => {
+                    const cur = engine.getMidiEngine();
+                    const next_eng = if (ke.shift) cur.prev() else cur.next();
+                    engine.setMidiEngine(next_eng);
+                    settings.midi_engine = @intFromEnum(next_eng);
+                    var b: [72]u8 = undefined;
+                    view.setToast(std.fmt.bufPrint(&b, "MIDI Synth: {s}", .{next_eng.name()}) catch "MIDI Synth");
+                },
                 'e' => {
                     eq.enabled = !eq.enabled;
                     view.setToast(if (eq.enabled) "10-Band Graphic EQ: ON" else "10-Band Graphic EQ: BYPASSED");
@@ -883,7 +893,7 @@ fn playlistRemoveFolderAction(
     }
 }
 
-fn adjustSettingItem(idx: usize, dir: i32, s: *config.Settings, view: *ui.AppView, eq: *dsp.GraphicEq) void {
+fn adjustSettingItem(idx: usize, dir: i32, s: *config.Settings, view: *ui.AppView, eq: *dsp.GraphicEq, engine: *audio.AudioEngine) void {
     const fwd = (dir >= 0);
     switch (idx) {
         0 => {
@@ -894,17 +904,23 @@ fn adjustSettingItem(idx: usize, dir: i32, s: *config.Settings, view: *ui.AppVie
             const cur = @intFromEnum(view.vis_mode);
             view.vis_mode = @enumFromInt(if (fwd) (cur + 1) % 4 else (cur + 3) % 4);
         },
-        2 => s.auto_resume = !s.auto_resume,
-        3 => s.remember_position = !s.remember_position,
-        4 => s.remember_playlist = !s.remember_playlist,
-        5 => s.auto_load_demos = !s.auto_load_demos,
-        6 => eq.enabled = !eq.enabled,
-        7 => {
+        2 => {
+            const cur = midi.MidiEngine.fromInt(s.midi_engine);
+            const next_e = if (fwd) cur.next() else cur.prev();
+            s.midi_engine = @intFromEnum(next_e);
+            engine.setMidiEngine(next_e);
+        },
+        3 => s.auto_resume = !s.auto_resume,
+        4 => s.remember_position = !s.remember_position,
+        5 => s.remember_playlist = !s.remember_playlist,
+        6 => s.auto_load_demos = !s.auto_load_demos,
+        7 => eq.enabled = !eq.enabled,
+        8 => {
             const n = dsp.EQ_PRESETS.len;
             const next_p = if (fwd) (eq.preset_idx + 1) % n else (eq.preset_idx + n - 1) % n;
             eq.applyPreset(next_p);
         },
-        8 => {
+        9 => {
             const steps = [_]u32{ 1, 2, 5, 10, 15, 30 };
             var cur_i: usize = 2;
             for (steps, 0..) |v, i| {
@@ -913,7 +929,7 @@ fn adjustSettingItem(idx: usize, dir: i32, s: *config.Settings, view: *ui.AppVie
             const next_i = if (fwd) (cur_i + 1) % steps.len else (cur_i + steps.len - 1) % steps.len;
             s.seek_step_sec = steps[next_i];
         },
-        9 => {
+        10 => {
             const speeds = [_]u32{ 0, 4, 8, 14 };
             var cur_i: usize = 2;
             for (speeds, 0..) |v, i| {
@@ -922,8 +938,8 @@ fn adjustSettingItem(idx: usize, dir: i32, s: *config.Settings, view: *ui.AppVie
             const next_i = if (fwd) (cur_i + 1) % speeds.len else (cur_i + speeds.len - 1) % speeds.len;
             s.marquee_speed = speeds[next_i];
         },
-        10 => s.vu_peak_hold = !s.vu_peak_hold,
-        11 => {
+        11 => s.vu_peak_hold = !s.vu_peak_hold,
+        12 => {
             const fps_opts = [_]u32{ 30, 60, 120 };
             var cur_i: usize = 1;
             for (fps_opts, 0..) |v, i| {
@@ -932,9 +948,9 @@ fn adjustSettingItem(idx: usize, dir: i32, s: *config.Settings, view: *ui.AppVie
             const next_i = if (fwd) (cur_i + 1) % fps_opts.len else (cur_i + fps_opts.len - 1) % fps_opts.len;
             s.fps_cap = fps_opts[next_i];
         },
-        12 => view.show_eq = !view.show_eq,
-        13 => view.show_pl = !view.show_pl,
-        14 => view.show_remaining = !view.show_remaining,
+        13 => view.show_eq = !view.show_eq,
+        14 => view.show_pl = !view.show_pl,
+        15 => view.show_remaining = !view.show_remaining,
         else => {},
     }
 }
@@ -975,7 +991,7 @@ fn handleMouse(
                 const idx = view.settings_scroll + rel;
                 if (idx < ui.SETTINGS_COUNT) {
                     view.settings_selected = idx;
-                    adjustSettingItem(idx, 1, settings, view, eq);
+                    adjustSettingItem(idx, 1, settings, view, eq, engine);
                 }
                 return;
             }
@@ -1139,6 +1155,12 @@ fn handleMouse(
         stepSubsong(engine, view, -1);
     } else if (h.btn_sub_next.contains(mx, my)) {
         stepSubsong(engine, view, 1);
+    } else if (h.btn_midi_engine.contains(mx, my)) {
+        const next_eng = engine.getMidiEngine().next();
+        engine.setMidiEngine(next_eng);
+        settings.midi_engine = @intFromEnum(next_eng);
+        var b: [72]u8 = undefined;
+        view.setToast(std.fmt.bufPrint(&b, "MIDI Synth: {s}", .{next_eng.name()}) catch "MIDI Synth");
     } else if (h.btn_prev.contains(mx, my)) {
         if (playlist.prevIndex()) |pi| playTrackIndex(playlist, engine, pi);
     } else if (h.btn_play.contains(mx, my)) {
@@ -1321,6 +1343,7 @@ test "synth, dsp analyzer, and full UI render across all visualizers and themes"
     settings.vis_mode = 3;
     settings.volume = 67;
     settings.seek_step_sec = 10;
+    settings.midi_engine = 3; // NES 8-Bit
     settings.last_track_idx = 4;
     settings.last_pos_sec = 42.5;
     settings.was_playing = true;
@@ -1332,6 +1355,7 @@ test "synth, dsp analyzer, and full UI render across all visualizers and themes"
     try std.testing.expectEqual(@as(u8, 3), loaded_s.vis_mode);
     try std.testing.expectEqual(@as(u32, 67), loaded_s.volume);
     try std.testing.expectEqual(@as(u32, 10), loaded_s.seek_step_sec);
+    try std.testing.expectEqual(@as(u8, 3), loaded_s.midi_engine);
     try std.testing.expectEqual(@as(i32, 4), loaded_s.last_track_idx);
     try std.testing.expect(loaded_s.last_pos_sec > 42.0 and loaded_s.last_pos_sec < 43.0);
 

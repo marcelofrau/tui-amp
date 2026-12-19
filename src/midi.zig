@@ -8,6 +8,54 @@ const TWO_PI: f32 = 2.0 * math.pi;
 const MAX_VOICES: usize = 48;
 const MAX_FILE_BYTES: usize = 16 * 1024 * 1024; // 16 MiB safety cap
 
+pub const MidiEngine = enum(u8) {
+    opl3_sb16 = 0, // Sound Blaster 16 / YMF262 OPL3 (4-Op 8-Waveform Stereo FM)
+    opl2_adlib = 1, // AdLib Classic YM3812 (Vintage 2-Op Warm DOS FM)
+    genesis_ym2612 = 2, // Sega Mega Drive / Genesis (YM2612 Gritty 4-Op FM + PSG)
+    nes_8bit = 3, // NES / Game Boy (8-Bit Chiptune Demake: Pulse + 4-Bit Tri + LFSR)
+    roland_mt32 = 4, // Roland MT-32 / D-50 (LA Synth: Attack Transient + Resonant Filter)
+    sc55_hifi = 5, // Roland SC-55 Hi-Fi GM (Additive Wavetable + Stereo Reverb)
+    external_sf = 6, // External FluidSynth / TiMidity++ (falls back to SC-55 if absent)
+
+    pub const COUNT: usize = 7;
+
+    pub fn fromInt(v: u8) MidiEngine {
+        return @enumFromInt(v % COUNT);
+    }
+
+    pub fn next(self: MidiEngine) MidiEngine {
+        return @enumFromInt((@intFromEnum(self) + 1) % COUNT);
+    }
+
+    pub fn prev(self: MidiEngine) MidiEngine {
+        return @enumFromInt((@intFromEnum(self) + COUNT - 1) % COUNT);
+    }
+
+    pub fn name(self: MidiEngine) []const u8 {
+        return switch (self) {
+            .opl3_sb16 => "OPL3 (Sound Blaster 16)",
+            .opl2_adlib => "OPL2 (AdLib Classic)",
+            .genesis_ym2612 => "YM2612 (Sega Genesis)",
+            .nes_8bit => "NES / GB (8-Bit Chip)",
+            .roland_mt32 => "Roland MT-32 (LA Synth)",
+            .sc55_hifi => "SC-55 (Hi-Fi + Reverb)",
+            .external_sf => "External (TiMidity/SF2)",
+        };
+    }
+
+    pub fn badge(self: MidiEngine) []const u8 {
+        return switch (self) {
+            .opl3_sb16 => "MIDI:OPL3",
+            .opl2_adlib => "MIDI:OPL2",
+            .genesis_ym2612 => "MIDI:YM2612",
+            .nes_8bit => "MIDI:8BIT",
+            .roland_mt32 => "MIDI:MT32",
+            .sc55_hifi => "MIDI:SC55",
+            .external_sf => "MIDI:SF2",
+        };
+    }
+};
+
 pub const MidiMeta = struct {
     duration_sec: f64 = 0.0,
     title: ?[]u8 = null,
@@ -65,6 +113,11 @@ const Patch = struct {
     sub_mix: f32, // octave-below harmonic warmth
     drive: f32, // soft overdrive (guitars/rock organ)
     brass_swell: bool = false, // swell FM index during attack
+    opl3_car_wf: u3 = 0, // YMF262 carrier waveform (0..7)
+    opl3_mod_wf: u3 = 0, // YMF262 modulator waveform (0..7)
+    feedback: f32 = 0.0, // FM operator self-feedback
+    nes_duty: f32 = 0.25, // NES pulse duty cycle (0.125, 0.25, 0.5)
+    mt32_cutoff: f32 = 0.35, // Roland LA low-pass filter brightness
 };
 
 const EnvStage = enum(u8) {
@@ -85,14 +138,21 @@ const Voice = struct {
     sustain_held: bool = false,
     age: u64 = 0,
 
-    // Oscillator & envelope state
+    // Oscillator, filter & envelope state
     phase: f32 = 0.0,
     phase2: f32 = 0.0,
     mod_phase: f32 = 0.0,
+    mod2_phase: f32 = 0.0,
     sub_phase: f32 = 0.0,
     vibrato_phase: f32 = 0.0,
+    note_time: f32 = 0.0,
     env: f32 = 0.0,
     mod_env: f32 = 1.0,
+    fb_prev: f32 = 0.0,
+    lp_state: f32 = 0.0,
+    bp_state: f32 = 0.0,
+    dac_hold_cnt: u8 = 0,
+    dac_hold_val: f32 = 0.0,
     stage: EnvStage = .off,
     patch: Patch = PATCH_PIANO,
 
@@ -106,24 +166,101 @@ const Voice = struct {
     drum_hp_prev: f32 = 0.0,
 };
 
-// Carefully tuned OPL2/FM General MIDI family timbres
-const PATCH_PIANO = Patch{ .mod_ratio = 2.0, .mod_index = 2.1, .mod_decay = 4.5, .attack_s = 0.004, .decay_s = 0.65, .sustain = 0.18, .release_s = 0.28, .detune = 0.0018, .sub_mix = 0.12, .drive = 1.0 };
-const PATCH_EPIANO = Patch{ .mod_ratio = 7.0, .mod_index = 1.4, .mod_decay = 7.5, .attack_s = 0.005, .decay_s = 0.90, .sustain = 0.25, .release_s = 0.35, .detune = 0.0030, .sub_mix = 0.08, .drive = 1.0 };
-const PATCH_BELL = Patch{ .mod_ratio = 3.5, .mod_index = 2.8, .mod_decay = 3.8, .attack_s = 0.002, .decay_s = 0.75, .sustain = 0.05, .release_s = 0.45, .detune = 0.0015, .sub_mix = 0.0, .drive = 1.0 };
-const PATCH_ORGAN = Patch{ .mod_ratio = 2.0, .mod_index = 1.6, .mod_decay = 0.2, .attack_s = 0.010, .decay_s = 0.10, .sustain = 0.88, .release_s = 0.10, .detune = 0.0025, .sub_mix = 0.35, .drive = 1.35 };
-const PATCH_GUITAR_CLEAN = Patch{ .mod_ratio = 2.0, .mod_index = 2.4, .mod_decay = 6.5, .attack_s = 0.003, .decay_s = 0.55, .sustain = 0.15, .release_s = 0.22, .detune = 0.0012, .sub_mix = 0.05, .drive = 1.1 };
-const PATCH_GUITAR_DIST = Patch{ .mod_ratio = 1.0, .mod_index = 3.2, .mod_decay = 1.5, .attack_s = 0.005, .decay_s = 0.35, .sustain = 0.72, .release_s = 0.18, .detune = 0.0040, .sub_mix = 0.20, .drive = 2.8 };
-const PATCH_BASS_ACOUSTIC = Patch{ .mod_ratio = 1.0, .mod_index = 1.5, .mod_decay = 5.0, .attack_s = 0.004, .decay_s = 0.45, .sustain = 0.35, .release_s = 0.14, .detune = 0.0, .sub_mix = 0.28, .drive = 1.1 };
-const PATCH_BASS_SYNTH = Patch{ .mod_ratio = 2.0, .mod_index = 3.0, .mod_decay = 6.0, .attack_s = 0.003, .decay_s = 0.28, .sustain = 0.58, .release_s = 0.12, .detune = 0.0020, .sub_mix = 0.30, .drive = 1.5 };
-const PATCH_STRINGS = Patch{ .mod_ratio = 1.0, .mod_index = 1.4, .mod_decay = 0.3, .attack_s = 0.120, .decay_s = 0.35, .sustain = 0.82, .release_s = 0.45, .detune = 0.0055, .sub_mix = 0.15, .drive = 1.0 };
-const PATCH_CHOIR = Patch{ .mod_ratio = 3.0, .mod_index = 0.9, .mod_decay = 0.4, .attack_s = 0.140, .decay_s = 0.30, .sustain = 0.80, .release_s = 0.48, .detune = 0.0060, .sub_mix = 0.10, .drive = 1.0 };
-const PATCH_BRASS = Patch{ .mod_ratio = 1.0, .mod_index = 2.9, .mod_decay = 0.8, .attack_s = 0.045, .decay_s = 0.25, .sustain = 0.78, .release_s = 0.16, .detune = 0.0035, .sub_mix = 0.10, .drive = 1.3, .brass_swell = true };
-const PATCH_REED = Patch{ .mod_ratio = 3.0, .mod_index = 1.8, .mod_decay = 1.2, .attack_s = 0.025, .decay_s = 0.22, .sustain = 0.75, .release_s = 0.14, .detune = 0.0015, .sub_mix = 0.05, .drive = 1.15 };
-const PATCH_PIPE = Patch{ .mod_ratio = 2.0, .mod_index = 0.7, .mod_decay = 2.5, .attack_s = 0.035, .decay_s = 0.18, .sustain = 0.78, .release_s = 0.18, .detune = 0.0012, .sub_mix = 0.0, .drive = 1.0 };
-const PATCH_LEAD_SQ = Patch{ .mod_ratio = 2.0, .mod_index = 2.6, .mod_decay = 1.8, .attack_s = 0.006, .decay_s = 0.25, .sustain = 0.78, .release_s = 0.14, .detune = 0.0032, .sub_mix = 0.18, .drive = 1.4 };
-const PATCH_LEAD_SAW = Patch{ .mod_ratio = 1.0, .mod_index = 3.1, .mod_decay = 1.1, .attack_s = 0.008, .decay_s = 0.28, .sustain = 0.80, .release_s = 0.16, .detune = 0.0048, .sub_mix = 0.15, .drive = 1.45 };
-const PATCH_PAD = Patch{ .mod_ratio = 1.5, .mod_index = 1.2, .mod_decay = 0.4, .attack_s = 0.220, .decay_s = 0.50, .sustain = 0.76, .release_s = 0.65, .detune = 0.0068, .sub_mix = 0.22, .drive = 1.0 };
-const PATCH_PLUCK = Patch{ .mod_ratio = 3.0, .mod_index = 2.7, .mod_decay = 8.0, .attack_s = 0.002, .decay_s = 0.38, .sustain = 0.08, .release_s = 0.20, .detune = 0.0010, .sub_mix = 0.05, .drive = 1.1 };
+// Carefully tuned General MIDI family timbres with OPL3/YM2612/NES/MT-32 parameters
+const PATCH_PIANO = Patch{ .mod_ratio = 2.0, .mod_index = 2.1, .mod_decay = 4.5, .attack_s = 0.004, .decay_s = 0.65, .sustain = 0.18, .release_s = 0.28, .detune = 0.0018, .sub_mix = 0.12, .drive = 1.0, .opl3_car_wf = 0, .opl3_mod_wf = 1, .feedback = 0.25, .nes_duty = 0.125, .mt32_cutoff = 0.42 };
+const PATCH_EPIANO = Patch{ .mod_ratio = 7.0, .mod_index = 1.4, .mod_decay = 7.5, .attack_s = 0.005, .decay_s = 0.90, .sustain = 0.25, .release_s = 0.35, .detune = 0.0030, .sub_mix = 0.08, .drive = 1.0, .opl3_car_wf = 0, .opl3_mod_wf = 4, .feedback = 0.15, .nes_duty = 0.25, .mt32_cutoff = 0.48 };
+const PATCH_BELL = Patch{ .mod_ratio = 3.5, .mod_index = 2.8, .mod_decay = 3.8, .attack_s = 0.002, .decay_s = 0.75, .sustain = 0.05, .release_s = 0.45, .detune = 0.0015, .sub_mix = 0.0, .drive = 1.0, .opl3_car_wf = 0, .opl3_mod_wf = 5, .feedback = 0.20, .nes_duty = 0.125, .mt32_cutoff = 0.65 };
+const PATCH_ORGAN = Patch{ .mod_ratio = 2.0, .mod_index = 1.6, .mod_decay = 0.2, .attack_s = 0.010, .decay_s = 0.10, .sustain = 0.88, .release_s = 0.10, .detune = 0.0025, .sub_mix = 0.35, .drive = 1.35, .opl3_car_wf = 4, .opl3_mod_wf = 1, .feedback = 0.35, .nes_duty = 0.50, .mt32_cutoff = 0.52 };
+const PATCH_GUITAR_CLEAN = Patch{ .mod_ratio = 2.0, .mod_index = 2.4, .mod_decay = 6.5, .attack_s = 0.003, .decay_s = 0.55, .sustain = 0.15, .release_s = 0.22, .detune = 0.0012, .sub_mix = 0.05, .drive = 1.1, .opl3_car_wf = 1, .opl3_mod_wf = 2, .feedback = 0.30, .nes_duty = 0.125, .mt32_cutoff = 0.44 };
+const PATCH_GUITAR_DIST = Patch{ .mod_ratio = 1.0, .mod_index = 3.2, .mod_decay = 1.5, .attack_s = 0.005, .decay_s = 0.35, .sustain = 0.72, .release_s = 0.18, .detune = 0.0040, .sub_mix = 0.20, .drive = 2.8, .opl3_car_wf = 6, .opl3_mod_wf = 2, .feedback = 0.72, .nes_duty = 0.25, .mt32_cutoff = 0.58 };
+const PATCH_BASS_ACOUSTIC = Patch{ .mod_ratio = 1.0, .mod_index = 1.5, .mod_decay = 5.0, .attack_s = 0.004, .decay_s = 0.45, .sustain = 0.35, .release_s = 0.14, .detune = 0.0, .sub_mix = 0.28, .drive = 1.1, .opl3_car_wf = 0, .opl3_mod_wf = 1, .feedback = 0.35, .nes_duty = 0.50, .mt32_cutoff = 0.26 };
+const PATCH_BASS_SYNTH = Patch{ .mod_ratio = 2.0, .mod_index = 3.0, .mod_decay = 6.0, .attack_s = 0.003, .decay_s = 0.28, .sustain = 0.58, .release_s = 0.12, .detune = 0.0020, .sub_mix = 0.30, .drive = 1.5, .opl3_car_wf = 7, .opl3_mod_wf = 2, .feedback = 0.65, .nes_duty = 0.25, .mt32_cutoff = 0.34 };
+const PATCH_STRINGS = Patch{ .mod_ratio = 1.0, .mod_index = 1.4, .mod_decay = 0.3, .attack_s = 0.120, .decay_s = 0.35, .sustain = 0.82, .release_s = 0.45, .detune = 0.0055, .sub_mix = 0.15, .drive = 1.0, .opl3_car_wf = 1, .opl3_mod_wf = 0, .feedback = 0.22, .nes_duty = 0.50, .mt32_cutoff = 0.36 };
+const PATCH_CHOIR = Patch{ .mod_ratio = 3.0, .mod_index = 0.9, .mod_decay = 0.4, .attack_s = 0.140, .decay_s = 0.30, .sustain = 0.80, .release_s = 0.48, .detune = 0.0060, .sub_mix = 0.10, .drive = 1.0, .opl3_car_wf = 0, .opl3_mod_wf = 4, .feedback = 0.12, .nes_duty = 0.50, .mt32_cutoff = 0.30 };
+const PATCH_BRASS = Patch{ .mod_ratio = 1.0, .mod_index = 2.9, .mod_decay = 0.8, .attack_s = 0.045, .decay_s = 0.25, .sustain = 0.78, .release_s = 0.16, .detune = 0.0035, .sub_mix = 0.10, .drive = 1.3, .brass_swell = true, .opl3_car_wf = 1, .opl3_mod_wf = 2, .feedback = 0.58, .nes_duty = 0.25, .mt32_cutoff = 0.54 };
+const PATCH_REED = Patch{ .mod_ratio = 3.0, .mod_index = 1.8, .mod_decay = 1.2, .attack_s = 0.025, .decay_s = 0.22, .sustain = 0.75, .release_s = 0.14, .detune = 0.0015, .sub_mix = 0.05, .drive = 1.15, .opl3_car_wf = 3, .opl3_mod_wf = 0, .feedback = 0.28, .nes_duty = 0.25, .mt32_cutoff = 0.40 };
+const PATCH_PIPE = Patch{ .mod_ratio = 2.0, .mod_index = 0.7, .mod_decay = 2.5, .attack_s = 0.035, .decay_s = 0.18, .sustain = 0.78, .release_s = 0.18, .detune = 0.0012, .sub_mix = 0.0, .drive = 1.0, .opl3_car_wf = 0, .opl3_mod_wf = 0, .feedback = 0.08, .nes_duty = 0.50, .mt32_cutoff = 0.32 };
+const PATCH_LEAD_SQ = Patch{ .mod_ratio = 2.0, .mod_index = 2.6, .mod_decay = 1.8, .attack_s = 0.006, .decay_s = 0.25, .sustain = 0.78, .release_s = 0.14, .detune = 0.0032, .sub_mix = 0.18, .drive = 1.4, .opl3_car_wf = 6, .opl3_mod_wf = 1, .feedback = 0.40, .nes_duty = 0.25, .mt32_cutoff = 0.56 };
+const PATCH_LEAD_SAW = Patch{ .mod_ratio = 1.0, .mod_index = 3.1, .mod_decay = 1.1, .attack_s = 0.008, .decay_s = 0.28, .sustain = 0.80, .release_s = 0.16, .detune = 0.0048, .sub_mix = 0.15, .drive = 1.45, .opl3_car_wf = 7, .opl3_mod_wf = 2, .feedback = 0.52, .nes_duty = 0.125, .mt32_cutoff = 0.60 };
+const PATCH_PAD = Patch{ .mod_ratio = 1.5, .mod_index = 1.2, .mod_decay = 0.4, .attack_s = 0.220, .decay_s = 0.50, .sustain = 0.76, .release_s = 0.65, .detune = 0.0068, .sub_mix = 0.22, .drive = 1.0, .opl3_car_wf = 5, .opl3_mod_wf = 0, .feedback = 0.15, .nes_duty = 0.50, .mt32_cutoff = 0.30 };
+const PATCH_PLUCK = Patch{ .mod_ratio = 3.0, .mod_index = 2.7, .mod_decay = 8.0, .attack_s = 0.002, .decay_s = 0.38, .sustain = 0.08, .release_s = 0.20, .detune = 0.0010, .sub_mix = 0.05, .drive = 1.1, .opl3_car_wf = 2, .opl3_mod_wf = 3, .feedback = 0.30, .nes_duty = 0.125, .mt32_cutoff = 0.46 };
+
+/// Authentic Yamaha YMF262 (OPL3) 8-waveform generator (0..3 = OPL2, 4..7 = OPL3 extensions)
+inline fn oplWave(wf: u3, raw_phase: f32) f32 {
+    const p = @mod(raw_phase, TWO_PI);
+    const pn = if (p < 0.0) p + TWO_PI else p;
+    return switch (wf) {
+        0 => @sin(pn), // Sine
+        1 => if (pn < math.pi) @sin(pn) else 0.0, // Half-Sine
+        2 => @abs(@sin(pn)), // Abs-Sine
+        3 => if (pn < math.pi * 0.5 or (pn >= math.pi and pn < math.pi * 1.5)) @abs(@sin(pn)) else 0.0, // Quarter-Sine
+        4 => if (pn < math.pi) @sin(pn * 2.0) else 0.0, // Alternating Sine (OPL3)
+        5 => if (pn < math.pi) @abs(@sin(pn * 2.0)) else 0.0, // Camel Sine (OPL3)
+        6 => if (pn < math.pi) 0.85 else -0.85, // Square (OPL3)
+        7 => blk: {
+            // Derived logarithmic sawtooth (OPL3)
+            const t = pn / TWO_PI;
+            break :blk if (t < 0.5) (1.0 - t * 2.0) * 0.9 else -((t - 0.5) * 2.0) * 0.9;
+        },
+    };
+}
+
+/// Lightweight Schroeder Stereo Comb Reverb for SC-55 Hi-Fi & Roland MT-32 engines
+const StereoReverb = struct {
+    c1: [1117]f32 = @splat(0.0),
+    c2: [1361]f32 = @splat(0.0),
+    c3: [1559]f32 = @splat(0.0),
+    c4: [1747]f32 = @splat(0.0),
+    i1: usize = 0,
+    i2: usize = 0,
+    i3: usize = 0,
+    i4: usize = 0,
+    lp1: f32 = 0.0,
+    lp2: f32 = 0.0,
+    lp3: f32 = 0.0,
+    lp4: f32 = 0.0,
+
+    pub fn clear(self: *StereoReverb) void {
+        @memset(&self.c1, 0.0);
+        @memset(&self.c2, 0.0);
+        @memset(&self.c3, 0.0);
+        @memset(&self.c4, 0.0);
+        self.lp1 = 0;
+        self.lp2 = 0;
+        self.lp3 = 0;
+        self.lp4 = 0;
+    }
+
+    pub inline fn process(self: *StereoReverb, in_l: f32, in_r: f32, wet: f32) struct { l: f32, r: f32 } {
+        const mono = (in_l + in_r) * 0.5;
+        const fb: f32 = 0.62;
+        const damp: f32 = 0.42;
+
+        const d1 = self.c1[self.i1];
+        self.lp1 = d1 * (1.0 - damp) + self.lp1 * damp;
+        self.c1[self.i1] = mono + self.lp1 * fb;
+        self.i1 = (self.i1 + 1) % self.c1.len;
+
+        const d2 = self.c2[self.i2];
+        self.lp2 = d2 * (1.0 - damp) + self.lp2 * damp;
+        self.c2[self.i2] = mono + self.lp2 * fb;
+        self.i2 = (self.i2 + 1) % self.c2.len;
+
+        const d3 = self.c3[self.i3];
+        self.lp3 = d3 * (1.0 - damp) + self.lp3 * damp;
+        self.c3[self.i3] = mono + self.lp3 * fb;
+        self.i3 = (self.i3 + 1) % self.c3.len;
+
+        const d4 = self.c4[self.i4];
+        self.lp4 = d4 * (1.0 - damp) + self.lp4 * damp;
+        self.c4[self.i4] = mono + self.lp4 * fb;
+        self.i4 = (self.i4 + 1) % self.c4.len;
+
+        const wl = (d1 + d3 - d2 * 0.5) * 0.35 * wet;
+        const wr = (d2 + d4 - d1 * 0.5) * 0.35 * wet;
+        return .{ .l = in_l + wl, .r = in_r + wr };
+    }
+};
 
 fn patchForProgram(prog: u8) Patch {
     return switch (prog) {
@@ -487,6 +624,8 @@ pub const MidiPlayer = struct {
 
     channels: [16]ChannelState = @splat(.{}),
     voices: [MAX_VOICES]Voice = @splat(.{}),
+    engine: MidiEngine = .opl3_sb16,
+    reverb: StereoReverb = .{},
     current_bpm: u16 = 120,
     tracker_row_accum: f64 = 0.0,
     tracker_row: u8 = 0,
@@ -494,6 +633,13 @@ pub const MidiPlayer = struct {
 
     // Live AdTracker II visualization override
     snapshot: dsp.TrackerLiveOverride = .{},
+
+    pub fn setEngine(self: *MidiPlayer, eng: MidiEngine) void {
+        if (self.engine != eng) {
+            self.engine = eng;
+            self.reverb.clear();
+        }
+    }
 
     pub fn loadFile(gpa: std.mem.Allocator, io: std.Io, path: []const u8) !MidiPlayer {
         const raw = try readWholeFile(gpa, io, path);
@@ -533,12 +679,13 @@ pub const MidiPlayer = struct {
         const clamped = std.math.clamp(target_sec, 0.0, self.duration_sec);
         self.channels = @splat(.{});
         self.voices = @splat(.{});
+        self.reverb.clear();
         self.event_idx = 0;
         self.sample_pos = @intFromFloat(clamped * SAMPLE_RATE_F64);
         self.current_bpm = 120;
 
-        // Fast-forward non-note state (programs, volumes, pans, pitch bends, tempo) up to target_sec
-        while (self.event_idx < self.events.len and self.events[self.event_idx].time_sec <= clamped) {
+        // Fast-forward non-note state (programs, volumes, pans, pitch bends, tempo) strictly before target_sec
+        while (self.event_idx < self.events.len and self.events[self.event_idx].time_sec < clamped) {
             const ev = self.events[self.event_idx];
             self.event_idx += 1;
             if (ev.status == 0xFF) {
@@ -827,41 +974,93 @@ pub const MidiPlayer = struct {
         }
     }
 
+    fn renderDrumSample(self: *MidiPlayer, v: *Voice, eng: MidiEngine) f32 {
+        const dt: f32 = 1.0 / SAMPLE_RATE;
+        v.drum_time += dt;
+        const env = @exp(-v.drum_time / @max(0.012, v.drum_decay * 0.45));
+        v.env = env;
+        if (env < 0.002) {
+            v.active = false;
+            return 0.0;
+        }
+        const sweep_t = @exp(-v.drum_time * 38.0);
+        const freq = v.drum_end_pitch + (v.drum_pitch - v.drum_end_pitch) * sweep_t;
+        v.phase += (TWO_PI * freq) * dt;
+        if (v.phase > TWO_PI) v.phase -= TWO_PI;
+
+        switch (eng) {
+            .nes_8bit => {
+                // Authentic 2A03 NES Triangle kick/tom + stepped 15-bit LFSR noise snare/hat
+                var sig: f32 = 0.0;
+                if (v.drum_noise_mix < 0.5) {
+                    const t = v.phase / TWO_PI;
+                    const tri = 1.0 - 4.0 * @abs(t - 0.5);
+                    sig += (@floor(tri * 8.0) / 8.0) * (1.0 - v.drum_noise_mix * 0.6);
+                }
+                if (v.drum_noise_mix > 0.05 or v.drum_metal_mix > 0.1) {
+                    const hold_div: u8 = if (v.drum_pitch > 2000.0) 3 else 7;
+                    if (v.dac_hold_cnt == 0) {
+                        v.dac_hold_val = if (self.nextNoise() >= 0.0) 0.75 else -0.75;
+                        v.dac_hold_cnt = hold_div;
+                    } else {
+                        v.dac_hold_cnt -= 1;
+                    }
+                    sig += v.dac_hold_val * @max(v.drum_noise_mix, v.drum_metal_mix * 0.7);
+                }
+                return sig * env * v.velocity * 0.85;
+            },
+            .genesis_ym2612 => {
+                // Punchy 8-bit 11kHz DAC sample-and-hold Mega Drive drums!
+                if (v.dac_hold_cnt == 0) {
+                    var s = @sin(v.phase) * (1.0 - v.drum_noise_mix * 0.65);
+                    if (v.drum_noise_mix > 0.01) {
+                        const n = self.nextNoise();
+                        const hp = n - v.drum_hp_prev * 0.55;
+                        v.drum_hp_prev = n;
+                        s += hp * v.drum_noise_mix * 0.9;
+                    }
+                    // 7-bit Sega DAC crunch
+                    v.dac_hold_val = @round(std.math.clamp(s * env, -1.0, 1.0) * 32.0) / 32.0;
+                    v.dac_hold_cnt = 3; // ~11 kHz DAC rate
+                } else {
+                    v.dac_hold_cnt -= 1;
+                }
+                return v.dac_hold_val * v.velocity * 0.95;
+            },
+            else => {
+                // OPL3 / OPL2 / MT-32 / SC-55 crisp stereo percussion
+                var sig: f32 = @sin(v.phase) * (1.0 - v.drum_noise_mix * 0.7);
+                if (v.drum_metal_mix > 0.01) {
+                    v.mod_phase += (TWO_PI * freq * 1.471) * dt;
+                    if (v.mod_phase > TWO_PI) v.mod_phase -= TWO_PI;
+                    const metal = if (eng == .opl3_sb16)
+                        oplWave(5, v.phase + 2.6 * oplWave(2, v.mod_phase))
+                    else
+                        @sin(v.phase + 2.4 * @sin(v.mod_phase));
+                    sig += metal * v.drum_metal_mix * 0.68;
+                }
+                if (v.drum_noise_mix > 0.01) {
+                    const n = self.nextNoise();
+                    const hp = n - v.drum_hp_prev * 0.68;
+                    v.drum_hp_prev = n;
+                    sig += hp * v.drum_noise_mix * 0.85;
+                }
+                return sig * env * v.velocity * 0.85;
+            },
+        }
+    }
+
     fn renderVoiceSample(self: *MidiPlayer, v: *Voice) f32 {
         const dt: f32 = 1.0 / SAMPLE_RATE;
+        const eng = if (self.engine == .external_sf) MidiEngine.sc55_hifi else self.engine;
 
         if (v.is_drum) {
-            v.drum_time += dt;
-            const env = @exp(-v.drum_time / @max(0.012, v.drum_decay * 0.45));
-            v.env = env;
-            if (env < 0.002) {
-                v.active = false;
-                return 0.0;
-            }
-            const sweep_t = @exp(-v.drum_time * 38.0);
-            const freq = v.drum_end_pitch + (v.drum_pitch - v.drum_end_pitch) * sweep_t;
-            v.phase += (TWO_PI * freq) * dt;
-            if (v.phase > TWO_PI) v.phase -= TWO_PI;
-
-            var sig: f32 = @sin(v.phase) * (1.0 - v.drum_noise_mix * 0.7);
-            if (v.drum_metal_mix > 0.01) {
-                v.mod_phase += (TWO_PI * freq * 1.471) * dt;
-                if (v.mod_phase > TWO_PI) v.mod_phase -= TWO_PI;
-                const metal = @sin(v.phase + 2.4 * @sin(v.mod_phase));
-                sig += metal * v.drum_metal_mix * 0.65;
-            }
-            if (v.drum_noise_mix > 0.01) {
-                const n = self.nextNoise();
-                // Simple 1-pole high-pass filter so hats/snares sparkle cleanly
-                const hp = n - v.drum_hp_prev * 0.68;
-                v.drum_hp_prev = n;
-                sig += hp * v.drum_noise_mix * 0.85;
-            }
-            return sig * env * v.velocity * 0.85;
+            return self.renderDrumSample(v, eng);
         }
 
-        // Melodic FM voice ADSR envelope
+        // Melodic voice ADSR envelope
         const p = v.patch;
+        v.note_time += dt;
         switch (v.stage) {
             .off => {
                 v.active = false;
@@ -883,7 +1082,6 @@ pub const MidiPlayer = struct {
                 }
             },
             .sustain => {
-                // Gentle natural decay on non-organ patches so held notes feel alive
                 if (p.sustain < 0.6) {
                     v.env *= (1.0 - 0.15 * dt);
                     if (v.env < 0.003) {
@@ -902,7 +1100,6 @@ pub const MidiPlayer = struct {
             },
         }
 
-        // FM modulator envelope (gives bright attack -> warm sustain like real instruments)
         v.mod_env *= (1.0 - @min(0.99, p.mod_decay * dt));
         const eff_mod_idx = if (p.brass_swell)
             p.mod_index * (0.25 + 0.75 * v.env)
@@ -925,25 +1122,153 @@ pub const MidiPlayer = struct {
         v.mod_phase += dp * p.mod_ratio;
         if (v.mod_phase > TWO_PI) v.mod_phase -= TWO_PI;
 
-        const fm_mod = @sin(v.mod_phase) * eff_mod_idx;
-        var sig = @sin(v.phase + fm_mod);
+        var sig: f32 = 0.0;
 
-        if (p.detune > 0.0) {
-            v.phase2 += dp * (1.0 + p.detune);
-            if (v.phase2 > TWO_PI) v.phase2 -= TWO_PI;
-            sig = (sig + @sin(v.phase2 + fm_mod * 0.75)) * 0.55;
+        switch (eng) {
+            .opl3_sb16 => {
+                // Sound Blaster 16 / Yamaha YMF262 OPL3: 8-waveform 4-Op paired FM + feedback
+                const fb = v.fb_prev * p.feedback * 1.15;
+                const mod1 = oplWave(p.opl3_mod_wf, v.mod_phase + fb) * eff_mod_idx;
+                const car1 = oplWave(p.opl3_car_wf, v.phase + mod1);
+                v.fb_prev = car1;
+
+                // 2nd OPL3 operator pair (4-op stereo richness / warmth)
+                v.phase2 += dp * (1.0 + @max(0.0022, p.detune));
+                if (v.phase2 > TWO_PI) v.phase2 -= TWO_PI;
+                v.mod2_phase += dp * (p.mod_ratio * 2.0);
+                if (v.mod2_phase > TWO_PI) v.mod2_phase -= TWO_PI;
+                const mod2 = oplWave(p.opl3_mod_wf & 3, v.mod2_phase) * (eff_mod_idx * 0.45);
+                const car2 = oplWave(0, v.phase2 + mod2);
+
+                sig = car1 * 0.64 + car2 * 0.42;
+                if (p.sub_mix > 0.0) {
+                    v.sub_phase += dp * 0.5;
+                    if (v.sub_phase > TWO_PI) v.sub_phase -= TWO_PI;
+                    sig += oplWave(0, v.sub_phase) * p.sub_mix;
+                }
+            },
+            .opl2_adlib => {
+                // Classic AdLib YM3812: strictly 2-op + 4 classic OPL2 waveforms + operator feedback
+                const fb = v.fb_prev * p.feedback * 1.4;
+                const mod = oplWave(p.opl3_mod_wf & 3, v.mod_phase + fb) * (eff_mod_idx * 1.1);
+                const car = oplWave(p.opl3_car_wf & 3, v.phase + mod);
+                v.fb_prev = car;
+                // Gentle 10-bit AdLib DAC warmth
+                sig = @round(car * 256.0) / 256.0;
+            },
+            .genesis_ym2612 => {
+                // Sega Mega Drive / Genesis YM2612 4-Op Cascade FM + 9-bit DAC ladder crunch + PSG
+                v.mod2_phase += dp * (p.mod_ratio * 3.0);
+                if (v.mod2_phase > TWO_PI) v.mod2_phase -= TWO_PI;
+                const op1 = @sin(v.mod2_phase + v.fb_prev * (0.4 + p.feedback * 1.6)) * (eff_mod_idx * 0.85);
+                const op2 = @sin(v.mod_phase + op1) * (eff_mod_idx * 1.25);
+                const car = @sin(v.phase + op2);
+                v.fb_prev = car;
+
+                // Blend punchy SN76489 PSG square on lead/pipe/chiptune programs
+                var raw_s = car;
+                if (v.program >= 72 and v.program <= 87) {
+                    const psg_sq: f32 = if (v.phase < math.pi) 0.45 else -0.45;
+                    raw_s = car * 0.65 + psg_sq * 0.35;
+                }
+                if (p.sub_mix > 0.0) {
+                    v.sub_phase += dp * 0.5;
+                    if (v.sub_phase > TWO_PI) v.sub_phase -= TWO_PI;
+                    raw_s += @sin(v.sub_phase) * p.sub_mix * 0.85;
+                }
+                // Authentic YM2612 9-bit DAC crossover quantization
+                sig = @round(raw_s * 96.0) / 96.0;
+            },
+            .nes_8bit => {
+                // NES 2A03 / Game Boy DMG-01 8-bit Chiptune Demake!
+                const t = v.phase / TWO_PI;
+                const is_bass = (v.program >= 32 and v.program <= 39) or v.note < 48;
+                if (is_bass) {
+                    // Genuine 4-bit 16-step NES Triangle Wave
+                    const tri = 1.0 - 4.0 * @abs(t - 0.5);
+                    sig = (@floor(tri * 8.0) / 8.0) * 1.15;
+                } else {
+                    // Authentic NES Pulse Wave (12.5%, 25%, or 50% duty cycle)
+                    var duty = p.nes_duty;
+                    // Subtle Game Boy duty shimmer on strings/pads
+                    if (p.detune > 0.004 and v.mod_env < 0.7) duty = 0.25;
+                    sig = if (t < duty) 0.78 else -0.78;
+                }
+            },
+            .roland_mt32 => {
+                // Roland MT-32 / D-50 Linear Arithmetic: PCM-like Attack Transient + Resonant Analog Filter
+                const t = v.phase / TWO_PI;
+                v.phase2 += dp * (1.0 + @max(0.0038, p.detune * 1.3));
+                if (v.phase2 > TWO_PI) v.phase2 -= TWO_PI;
+                const t2 = v.phase2 / TWO_PI;
+
+                // Dual detuned analog sawtooth / pulse core
+                const saw1 = 2.0 * t - 1.0;
+                const saw2 = 2.0 * t2 - 1.0;
+                const core = (saw1 + saw2) * 0.42;
+
+                // Resonant 2-pole State-Variable Low-Pass Filter with envelope sweep
+                const cutoff_norm = std.math.clamp(p.mt32_cutoff * (0.35 + 1.15 * v.mod_env) * (0.6 + 0.4 * v.velocity), 0.04, 0.85);
+                const f_coeff = @min(0.85, 2.0 * @sin(math.pi * cutoff_norm * 0.35));
+                const q_damp: f32 = 0.55;
+                const hp = core - v.lp_state - q_damp * v.bp_state;
+                v.bp_state = std.math.clamp(v.bp_state + f_coeff * hp, -2.5, 2.5);
+                v.lp_state = std.math.clamp(v.lp_state + f_coeff * v.bp_state, -2.5, 2.5);
+
+                // LA "PCM Attack Transient" burst during first ~35ms (hammer / pick / chiff / bell)
+                const atk_env = @exp(-v.note_time * 42.0);
+                const transient = if (atk_env > 0.02)
+                    (@sin(v.phase * p.mod_ratio + 2.2 * @sin(v.mod_phase)) * 0.55 + self.nextNoise() * 0.14) * atk_env * v.velocity
+                else
+                    0.0;
+
+                sig = v.lp_state * 0.85 + transient * 0.55;
+            },
+            .sc55_hifi, .external_sf => {
+                // Roland SC-55 Hi-Fi GM: Band-limited Additive Wavetable + Warm Filter + Attack Articulation
+                const h1 = @sin(v.phase);
+                const h2 = @sin(v.phase * 2.0);
+                const h3 = @sin(v.phase * 3.0);
+                const h4 = @sin(v.phase * 4.0);
+                const bright = 0.25 + 0.75 * v.mod_env;
+
+                const wave: f32 = switch (v.program) {
+                    0...7 => h1 * 0.62 + h2 * 0.32 * bright + h3 * 0.18 * bright + h4 * 0.09 * bright, // Piano / Rhodes
+                    16...23 => h1 * 0.50 + h2 * 0.38 + h3 * 0.26 + h4 * 0.18, // Organ drawbars
+                    32...39 => h1 * 0.78 + h2 * 0.32 * bright + h3 * 0.12 * bright, // Warm Acoustic/Finger Bass
+                    40...55 => blk: {
+                        // Lush chorus strings/choir
+                        v.phase2 += dp * 1.0052;
+                        if (v.phase2 > TWO_PI) v.phase2 -= TWO_PI;
+                        const s1 = h1 * 0.55 + h2 * 0.28 + h3 * 0.16;
+                        const s2 = @sin(v.phase2) * 0.55 + @sin(v.phase2 * 2.0) * 0.25;
+                        break :blk (s1 + s2) * 0.65;
+                    },
+                    56...71 => h1 * 0.52 + h2 * 0.38 * v.env + h3 * 0.28 * v.env + h4 * 0.16 * v.env, // Brass / Sax
+                    72...79 => h1 * 0.82 + h2 * 0.15 + h3 * 0.06, // Smooth Flute / Pipe
+                    else => blk: {
+                        const fm = @sin(v.mod_phase) * (eff_mod_idx * 0.65);
+                        break :blk @sin(v.phase + fm) * 0.75 + h2 * 0.22 * bright;
+                    },
+                };
+
+                // Gentle warm 1-pole lowpass smoothing so highs stay silky
+                const lp_a = std.math.clamp(0.18 + p.mt32_cutoff * 0.75 * bright, 0.12, 0.92);
+                v.lp_state += (wave - v.lp_state) * lp_a;
+
+                // Subtle acoustic hammer/pluck articulation
+                const atk = @exp(-v.note_time * 55.0);
+                const click = if (atk > 0.02 and p.attack_s < 0.02) @sin(v.phase * 3.0) * atk * 0.22 else 0.0;
+                sig = v.lp_state + click;
+            },
         }
-        if (p.sub_mix > 0.0) {
-            v.sub_phase += dp * 0.5;
-            if (v.sub_phase > TWO_PI) v.sub_phase -= TWO_PI;
-            sig += @sin(v.sub_phase) * p.sub_mix;
-        }
-        if (p.drive > 1.05) {
+
+        if (p.drive > 1.05 and eng != .nes_8bit) {
             const driven = sig * p.drive;
             sig = driven / (1.0 + @abs(driven) * 0.65);
         }
 
-        return sig * v.env * v.velocity * 0.55;
+        return sig * v.env * v.velocity * 0.58;
     }
 
     fn updateSnapshot(self: *MidiPlayer) void {
@@ -1042,6 +1367,14 @@ pub const MidiPlayer = struct {
             var mix_l: f32 = 0.0;
             var mix_r: f32 = 0.0;
 
+            const pan_width: f32 = switch (self.engine) {
+                .opl2_adlib => 0.14, // Vintage AdLib near-mono center
+                .nes_8bit => 0.18, // Retro Game Boy / Famicom tight stereo
+                .opl3_sb16 => 0.36, // Classic Sound Blaster 16 wide stereo
+                .genesis_ym2612 => 0.34,
+                .roland_mt32, .sc55_hifi, .external_sf => 0.38,
+            };
+
             for (&self.voices) |*v| {
                 if (!v.active) continue;
                 const s = self.renderVoiceSample(v);
@@ -1049,16 +1382,26 @@ pub const MidiPlayer = struct {
                 const cs = &self.channels[v.channel];
                 const ch_gain = cs.volume * cs.expression;
                 const pan = std.math.clamp(cs.pan, -1.0, 1.0);
-                // Equal-power-like stereo pan
-                const gain_l = ch_gain * (0.72 - 0.28 * pan);
-                const gain_r = ch_gain * (0.72 + 0.28 * pan);
+                const gain_l = ch_gain * (0.72 - pan_width * pan);
+                const gain_r = ch_gain * (0.72 + pan_width * pan);
                 mix_l += s * gain_l;
                 mix_r += s * gain_r;
             }
 
-            // Gentle master gain + soft saturation limiter so dense chords stay musical
-            const ml = mix_l * 0.42;
-            const mr = mix_r * 0.42;
+            // Gentle master gain + optional concert-hall Stereo Reverb for SC-55 / MT-32
+            var ml = mix_l * 0.42;
+            var mr = mix_r * 0.42;
+            const reverb_wet: f32 = switch (self.engine) {
+                .sc55_hifi, .external_sf => 0.32,
+                .roland_mt32 => 0.22,
+                .opl3_sb16 => 0.08,
+                else => 0.0,
+            };
+            if (reverb_wet > 0.0) {
+                const rv = self.reverb.process(ml, mr, reverb_wet);
+                ml = rv.l;
+                mr = rv.r;
+            }
             out_l[i] = ml / (1.0 + @abs(ml) * 0.35);
             out_r[i] = mr / (1.0 + @abs(mr) * 0.35);
 
@@ -1169,6 +1512,23 @@ test "MIDI SMF parser + FM synth renders stereo audio and supports seek" {
 
     player.seekSeconds(0.5);
     try std.testing.expect(player.currentSeconds() >= 0.49);
+
+    // Verify all 6 built-in MIDI synth engines produce valid, distinct stereo output
+    const engines = [_]MidiEngine{ .opl3_sb16, .opl2_adlib, .genesis_ym2612, .nes_8bit, .roland_mt32, .sc55_hifi };
+    var prev_sum: f32 = -1.0;
+    for (engines) |eng| {
+        player.setEngine(eng);
+        player.seekSeconds(0.0);
+        _ = player.renderStereo(&l, &r);
+        var sum_abs: f32 = 0.0;
+        for (0..1024) |i| {
+            try std.testing.expect(!math.isNan(l[i]) and !math.isNan(r[i]));
+            sum_abs += @abs(l[i]) + @abs(r[i]);
+        }
+        try std.testing.expect(sum_abs > 5.0);
+        try std.testing.expect(@abs(sum_abs - prev_sum) > 0.001);
+        prev_sum = sum_abs;
+    }
 }
 
 test "MIDI RIFF .rmi wrapper parsing and multi-track tempo change" {
