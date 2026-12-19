@@ -182,6 +182,10 @@ pub const GLYPH_PL_RIGHT: u21 = 0xE0B0; // 
 pub const GLYPH_PL_LEFT: u21 = 0xE0B2; // 
 pub const GLYPH_PL_THIN_R: u21 = 0xE0B1; // 
 pub const GLYPH_PL_THIN_L: u21 = 0xE0B3; // 
+pub const GLYPH_ROUND_R: u21 = 0xE0B4; // 
+pub const GLYPH_ROUND_L: u21 = 0xE0B6; // 
+pub const GLYPH_SLANT_L: u21 = 0xE0BA; // 
+pub const GLYPH_SLANT_R: u21 = 0xE0BC; // 
 pub const GLYPH_MUSIC: u21 = 0xF0388; // 󰎈 (fallback friendly if NF v3)
 pub const GLYPH_PLAY: u21 = 0x25B6; // ▶
 pub const GLYPH_PAUSE: u21 = 0x23F8; // ⏸ (wait: 23F8 can be wide on some terminals, let's use crisp ASCII/NF or 2-bar)
@@ -507,6 +511,17 @@ pub const Terminal = struct {
         self.setCell(cx, y, ' ', fg, bg, bold);
         cx += 1;
         self.setCell(cx, y, GLYPH_PL_RIGHT, bg, outer_bg, false);
+        cx += 1;
+        return cx - x;
+    }
+
+    /// Powerline rounded-cap pill chip: text
+    pub fn drawRoundedChip(self: *Terminal, x: i32, y: i32, text: []const u8, fg: Rgb, bg: Rgb, outer_bg: Rgb, bold: bool) i32 {
+        var cx = x;
+        self.setCell(cx, y, GLYPH_ROUND_L, bg, outer_bg, false);
+        cx += 1;
+        cx += self.putStr(cx, y, 64, text, fg, bg, bold);
+        self.setCell(cx, y, GLYPH_ROUND_R, bg, outer_bg, false);
         cx += 1;
         return cx - x;
     }

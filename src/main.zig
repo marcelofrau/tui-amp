@@ -701,6 +701,14 @@ fn handleMouse(
     if (me.kind != .left_down and me.kind != .double_click) return;
 
     // Clickable Buttons & Panels
+    for (0..4) |ti| {
+        if (h.btn_vis_tabs[ti].contains(mx, my)) {
+            view.vis_mode = @enumFromInt(ti);
+            var b: [48]u8 = undefined;
+            view.setToast(std.fmt.bufPrint(&b, "Visualizer: {s}", .{view.vis_mode.label()}) catch "Visualizer");
+            return;
+        }
+    }
     if (h.btn_prev.contains(mx, my)) {
         if (playlist.prevIndex()) |pi| playTrackIndex(playlist, engine, pi);
     } else if (h.btn_play.contains(mx, my)) {

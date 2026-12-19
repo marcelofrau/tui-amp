@@ -57,6 +57,7 @@ pub const HitMap = struct {
     btn_rep: Rect = .{},
     btn_theme: Rect = .{},
     btn_vis: Rect = .{},
+    btn_vis_tabs: [4]Rect = @splat(.{}),
     btn_eq_toggle: Rect = .{},
     btn_eq_panel: Rect = .{},
     btn_pl_panel: Rect = .{},
@@ -248,11 +249,11 @@ fn drawMainDeck(
     // Row 0: Iconic Winamp Titlebar
     drawTitleBar(term, th, x + 1, y, w - 2, "TUI-AMP // WINAMP+TRACKER", null, true);
 
-    // Top-right clickable toggles: [EQ] [PL] [THEME]
+    // Top-right clickable rounded chips: EQ PL THEME
     const theme_tag = th.short_tag;
     var rx = x + w - 2;
 
-    // Theme pill
+    // Theme Powerline chevron pill
     const theme_w: i32 = @as(i32, @intCast(theme_tag.len)) + 4;
     rx -= theme_w;
     _ = term.drawPowerlinePill(rx, y, theme_tag, th.pill_secondary_fg, th.pill_secondary_bg, th.title_bg, true);
@@ -261,14 +262,14 @@ fn drawMainDeck(
     rx -= 5;
     const pl_bg = if (view.show_pl) th.btn_active_bg else th.btn_bg;
     const pl_fg = if (view.show_pl) th.btn_active_fg else th.btn_fg;
-    _ = term.putStr(rx, y, 4, "[PL]", pl_fg, pl_bg, true);
-    view.hits.btn_pl_panel = .{ .x = rx, .y = y, .w = 4, .h = 1 };
+    const pl_w = term.drawRoundedChip(rx, y, "PL", pl_fg, pl_bg, th.title_bg, true);
+    view.hits.btn_pl_panel = .{ .x = rx, .y = y, .w = pl_w, .h = 1 };
 
     rx -= 5;
     const eq_bg = if (view.show_eq) th.btn_active_bg else th.btn_bg;
     const eq_fg = if (view.show_eq) th.btn_active_fg else th.btn_fg;
-    _ = term.putStr(rx, y, 4, "[EQ]", eq_fg, eq_bg, true);
-    view.hits.btn_eq_panel = .{ .x = rx, .y = y, .w = 4, .h = 1 };
+    const eq_w = term.drawRoundedChip(rx, y, "EQ", eq_fg, eq_bg, th.title_bg, true);
+    view.hits.btn_eq_panel = .{ .x = rx, .y = y, .w = eq_w, .h = 1 };
 
     // Left Sunken LCD: Clutter bar + Giant 7-segment Time Display + Mini Scope
     const lcd_w: i32 = 27;
@@ -367,27 +368,27 @@ fn drawMainDeck(
             }
         }
 
-        // Row y+4: Bitrate / kHz / Codec / MONO-STEREO / Peak LED
+        // Row y+4: Rounded Powerline Tech Spec Chips (kbps / kHz / Codec / STEREO)
         var bx = rx_area;
         var spec_buf: [32]u8 = undefined;
         const kbps: u32 = if (cur_track) |ct| (if (ct.bitrate_kbps > 0) ct.bitrate_kbps else 320) else 0;
         const sr_khz: u32 = if (cur_track) |ct| (ct.sample_rate / 1000) else 44;
         const codec_s: []const u8 = if (cur_track) |ct| ct.codecSlice() else "---";
 
-        const kb_s = std.fmt.bufPrint(&spec_buf, " {d:>4} ", .{kbps}) catch "  320 ";
-        bx += term.putStr(bx, y + 4, 8, kb_s, th.lcd_fg, th.lcd_bg, true);
-        bx += term.putStr(bx, y + 4, 6, "kbps ", th.text_muted, th.chassis_bg, false);
+        const kb_s = std.fmt.bufPrint(&spec_buf, "{d} kbps", .{kbps}) catch "320 kbps";
+        bx += term.drawRoundedChip(bx, y + 4, kb_s, th.lcd_fg, th.lcd_bg, th.chassis_bg, true) + 1;
 
-        const sr_s = std.fmt.bufPrint(&spec_buf, " {d:>2} ", .{sr_khz}) catch " 44 ";
-        bx += term.putStr(bx, y + 4, 6, sr_s, th.lcd_fg, th.lcd_bg, true);
-        bx += term.putStr(bx, y + 4, 5, "kHz ", th.text_muted, th.chassis_bg, false);
+        const sr_s = std.fmt.bufPrint(&spec_buf, "{d} kHz", .{sr_khz}) catch "44 kHz";
+        if (bx + 9 < rx_area + rw_area) {
+            bx += term.drawRoundedChip(bx, y + 4, sr_s, th.lcd_fg, th.lcd_bg, th.chassis_bg, true) + 1;
+        }
 
-        const cod_s = std.fmt.bufPrint(&spec_buf, "[{s}] ", .{codec_s}) catch "[AUD] ";
-        bx += term.putStr(bx, y + 4, 10, cod_s, th.lcd_accent, th.chassis_bg, true);
+        if (bx + 7 < rx_area + rw_area) {
+            bx += term.drawRoundedChip(bx, y + 4, codec_s, th.pill_secondary_fg, th.pill_secondary_bg, th.chassis_bg, true) + 1;
+        }
 
-        if (bx + 15 < rx_area + rw_area) {
-            bx += term.putStr(bx, y + 4, 6, "MONO ", th.lcd_fg_dim, th.chassis_bg, false);
-            bx += term.putStr(bx, y + 4, 7, "STEREO ", th.lcd_fg, th.chassis_bg, true);
+        if (bx + 10 < rx_area + rw_area) {
+            bx += term.drawRoundedChip(bx, y + 4, "STEREO", th.btn_active_fg, th.btn_active_bg, th.chassis_bg, true) + 1;
         }
 
         // Live mini-spectrum sparkline on right end of tech-spec row if room
@@ -455,38 +456,40 @@ fn drawMainDeck(
     view.hits.seek_bar = .{ .x = seek_x, .y = seek_y, .w = seek_w, .h = 1 };
     _ = term.putStr(x + w - 7, seek_y, 6, du_s, th.text_muted, th.chassis_bg, false);
 
-    // Row y+7: Classic Winamp Transport Deck Buttons
+    // Row y+7: Classic Winamp Transport Deck — Sleek Rounded Powerline Chip Buttons!
     const ty = y + 7;
     var tx = x + 2;
 
-    tx += drawButton(term, tx, ty, " 󰒮 ", false, th, &view.hits.btn_prev) + 1;
-    tx += drawButton(term, tx, ty, " ▶ ", st == .playing, th, &view.hits.btn_play) + 1;
-    tx += drawButton(term, tx, ty, " ‖ ", st == .paused, th, &view.hits.btn_pause) + 1;
-    tx += drawButton(term, tx, ty, " ■ ", st == .stopped, th, &view.hits.btn_stop) + 1;
-    tx += drawButton(term, tx, ty, " 󰒭 ", false, th, &view.hits.btn_next) + 2;
-    tx += drawButton(term, tx, ty, " 󰇦 OPEN ", browser_open, th, &view.hits.btn_open) + 2;
+    tx += drawChipButton(term, tx, ty, "󰒮", false, th, th.chassis_bg, &view.hits.btn_prev) + 1;
+    tx += drawChipButton(term, tx, ty, "▶", st == .playing, th, th.chassis_bg, &view.hits.btn_play) + 1;
+    tx += drawChipButton(term, tx, ty, "‖", st == .paused, th, th.chassis_bg, &view.hits.btn_pause) + 1;
+    tx += drawChipButton(term, tx, ty, "■", st == .stopped, th, th.chassis_bg, &view.hits.btn_stop) + 1;
+    tx += drawChipButton(term, tx, ty, "󰒭", false, th, th.chassis_bg, &view.hits.btn_next) + 2;
+    tx += drawChipButton(term, tx, ty, "󰇦 OPEN", browser_open, th, th.chassis_bg, &view.hits.btn_open) + 1;
 
-    tx += drawButton(term, tx, ty, " 󰒝 SHUF ", playlist.shuffle, th, &view.hits.btn_shuf) + 1;
-    tx += drawButton(term, tx, ty, playlist.repeat.label(), playlist.repeat != .off, th, &view.hits.btn_rep) + 2;
+    tx += drawChipButton(term, tx, ty, "󰒝 SHUF", playlist.shuffle, th, th.chassis_bg, &view.hits.btn_shuf) + 1;
+    tx += drawChipButton(term, tx, ty, playlist.repeat.label(), playlist.repeat != .off, th, th.chassis_bg, &view.hits.btn_rep) + 1;
 
-    if (tx + 12 < x + w - 2) {
-        tx += drawButton(term, tx, ty, " 󱑺 VIS ", false, th, &view.hits.btn_vis) + 1;
-    }
     if (tx + 10 < x + w - 2) {
-        tx += drawButton(term, tx, ty, " DEMO ", engine.is_demo_active.load(.acquire), th, &view.hits.btn_demo) + 1;
+        tx += drawChipButton(term, tx, ty, "󱑺 VIS", false, th, th.chassis_bg, &view.hits.btn_vis) + 1;
     }
-    if (tx + 18 < x + w - 2) {
-        _ = drawButton(term, x + w - 19, ty, " i ABOUT ", view.show_about, th, &view.hits.btn_about);
-        _ = drawButton(term, x + w - 9, ty, " ? HELP ", view.show_help, th, &view.hits.btn_help);
-    } else if (tx + 8 < x + w - 2) {
-        _ = drawButton(term, x + w - 10, ty, " ? HELP ", view.show_help, th, &view.hits.btn_help);
+    if (tx + 9 < x + w - 2) {
+        tx += drawChipButton(term, tx, ty, "DEMO", engine.is_demo_active.load(.acquire), th, th.chassis_bg, &view.hits.btn_demo) + 1;
+    }
+    if (tx + 19 < x + w - 2) {
+        const help_w = 8; // ? HELP
+        const about_w = 9; // i ABOUT
+        _ = drawChipButton(term, x + w - 2 - help_w - 1 - about_w, ty, "i ABOUT", view.show_about, th, th.chassis_bg, &view.hits.btn_about);
+        _ = drawChipButton(term, x + w - 2 - help_w, ty, "? HELP", view.show_help, th, th.chassis_bg, &view.hits.btn_help);
+    } else if (tx + 9 < x + w - 2) {
+        _ = drawChipButton(term, x + w - 10, ty, "? HELP", view.show_help, th, th.chassis_bg, &view.hits.btn_help);
     }
 }
 
-fn drawButton(term: *Terminal, x: i32, y: i32, label: []const u8, active: bool, th: *const Theme, hit: *Rect) i32 {
+fn drawChipButton(term: *Terminal, x: i32, y: i32, label: []const u8, active: bool, th: *const Theme, outer_bg: Rgb, hit: *Rect) i32 {
     const bg = if (active) th.btn_active_bg else th.btn_bg;
     const fg = if (active) th.btn_active_fg else th.btn_fg;
-    const n = term.putStr(x, y, 24, label, fg, bg, active);
+    const n = term.drawRoundedChip(x, y, label, fg, bg, outer_bg, active);
     hit.* = .{ .x = x, .y = y, .w = n, .h = 1 };
     return n;
 }
@@ -541,8 +544,23 @@ fn drawVisualizerDeck(
 
     var title_buf: [64]u8 = undefined;
     const vis_title = std.fmt.bufPrint(&title_buf, "SPECTRUM & VU BRIDGE // {s}", .{view.vis_mode.label()}) catch "VISUALIZER";
-    const right_hint = "[1]FFT [2]TRK [3]CRT [4]WFL";
-    drawTitleBar(term, th, x + 1, y, w - 2, vis_title, if (w >= 86) right_hint else view.vis_mode.label(), false);
+    drawTitleBar(term, th, x + 1, y, w - 2, vis_title, null, false);
+
+    // Clickable Rounded Powerline Visualizer Mode Chips right on the deck header!
+    if (w >= 80) {
+        const tab_labels = [4][]const u8{ "1:FFT", "2:TRK", "3:CRT", "4:WFL" };
+        var tx_tab = x + w - 2;
+        var ti: usize = 4;
+        while (ti > 0) {
+            ti -= 1;
+            const lbl = tab_labels[ti];
+            const tw: i32 = @as(i32, @intCast(lbl.len)) + 2;
+            tx_tab -= tw;
+            const active = (@intFromEnum(view.vis_mode) == ti);
+            _ = drawChipButton(term, tx_tab, y, lbl, active, th, th.chassis_alt, &view.hits.btn_vis_tabs[ti]);
+            tx_tab -= 1;
+        }
+    }
 
     // Top 3 rows inside Visualizer Deck: Dual Analog/LED Stereo VU Meters + dB Scale + Stereo Phase Correlator
     const inner_x = x + 2;
@@ -875,23 +893,24 @@ fn drawEqPanel(
     term.drawBevelBox(x, y, w, h, th.chassis_bg, th.bevel_hi, th.bevel_lo);
     drawTitleBar(term, th, x + 1, y, w - 2, "WINAMP 10-BAND EQUALIZER", if (focused) "FOCUS" else "[TAB]", focused);
 
-    // Controls strip at y+1
+    // Controls strip at y+1 (Rounded Powerline Chips!)
     const cy = y + 1;
-    const on_lbl = if (eq.enabled) " ON " else " OFF";
-    _ = drawButton(term, x + 2, cy, on_lbl, eq.enabled, th, &view.hits.btn_eq_toggle);
+    const on_lbl = if (eq.enabled) "ON" else "OFF";
+    const on_w = drawChipButton(term, x + 2, cy, on_lbl, eq.enabled, th, th.chassis_bg, &view.hits.btn_eq_toggle);
 
     var pbuf: [48]u8 = undefined;
     const preset_name = dsp.EQ_PRESETS[eq.preset_idx % dsp.EQ_PRESETS.len].name;
-    const plbl = std.fmt.bufPrint(&pbuf, " PRESET: {s} ", .{preset_name}) catch " PRESET ";
-    const plen = drawButton(term, x + 8, cy, plbl, false, th, &view.hits.btn_eq_preset);
+    const plbl = std.fmt.bufPrint(&pbuf, "󰹮 {s}", .{preset_name}) catch "PRESET";
+    const plen = drawChipButton(term, x + 3 + on_w, cy, plbl, false, th, th.chassis_bg, &view.hits.btn_eq_preset);
 
-    // Selected band dB readout
+    // Selected band dB rounded chip
     const sel_db: f32 = if (view.eq_selected_col == 0) eq.preamp_db else eq.gains_db[view.eq_selected_col - 1];
     const sel_lbl: []const u8 = if (view.eq_selected_col == 0) "PRE" else dsp.EQ_LABELS[view.eq_selected_col - 1];
     const db_sign: []const u8 = if (sel_db > 0.05) "+" else "";
-    const db_s = std.fmt.bufPrint(&pbuf, "{s}: {s}{d:.0}dB", .{ sel_lbl, db_sign, sel_db }) catch "0dB";
-    if (x + 10 + plen + 11 < x + w - 2) {
-        _ = term.putStr(x + w - 13, cy, 11, db_s, th.lcd_fg, th.lcd_bg, true);
+    const db_s = std.fmt.bufPrint(&pbuf, "{s} {s}{d:.0}dB", .{ sel_lbl, db_sign, sel_db }) catch "0dB";
+    const db_w: i32 = @as(i32, @intCast(db_s.len)) + 2;
+    if (x + 4 + on_w + plen + db_w < x + w - 2) {
+        _ = term.drawRoundedChip(x + w - 2 - db_w, cy, db_s, th.lcd_fg, th.lcd_bg, th.chassis_bg, true);
     }
 
     // Optional Braille EQ Curve preview if enough vertical space (h >= 12)
@@ -1043,9 +1062,7 @@ fn drawPlaylistPanel(
         return;
     }
 
-    const anim_bars = [4]u21{ 0x2582, 0x2585, 0x2587, 0x2584 };
-    const anim_step: usize = @intFromFloat(@mod(view.anim_time * 9.0, 4.0));
-    const is_playing = (engine.getState() == .playing);
+    const play_st = engine.getState();
 
     var row_buf: [160]u8 = undefined;
     var dbuf: [16]u8 = undefined;
@@ -1063,12 +1080,15 @@ fn drawPlaylistPanel(
 
         term.fillRect(list_x, ry, list_w, 1, ' ', row_fg, row_bg);
 
-        // Animated playing glyph or track number
-        if (is_cur and is_playing) {
-            term.setCell(list_x, ry, anim_bars[anim_step], th.text_highlight, row_bg, true);
-            term.setCell(list_x + 1, ry, anim_bars[(anim_step + 2) % 4], th.playing_fg, row_bg, true);
-        } else if (is_cur) {
-            term.setCell(list_x, ry, term_mod.GLYPH_PLAY, th.playing_fg, row_bg, true);
+        // Clean Play / Pause / Stop icon on the active track (instead of animated mini-bars)
+        if (is_cur) {
+            const cur_glyph: u21 = switch (play_st) {
+                .playing => term_mod.GLYPH_PLAY,
+                .paused => 0x2016, // ‖
+                .stopped => term_mod.GLYPH_STOP,
+            };
+            const cur_col = if (play_st == .playing) th.text_highlight else th.playing_fg;
+            term.setCell(list_x, ry, cur_glyph, cur_col, row_bg, true);
         } else {
             term.setCell(list_x, ry, term_mod.GLYPH_FILE_AUDIO, if (is_sel and focused) th.sel_fg else th.text_muted, row_bg, false);
         }
@@ -1078,29 +1098,29 @@ fn drawPlaylistPanel(
         else
             (std.fmt.bufPrint(&row_buf, " {d:0>3}. {s}", .{ idx + 1, tr.display_name }) catch tr.display_name);
 
-        const right_reserved: i32 = if (list_w >= 34) 14 else 7;
-        _ = term.putStr(list_x + 2, ry, list_w - right_reserved - 2, title_s, row_fg, row_bg, is_cur or (is_sel and focused));
+        const right_reserved: i32 = if (list_w >= 36) 15 else 7;
+        _ = term.putStr(list_x + 1, ry, list_w - right_reserved - 1, title_s, row_fg, row_bg, is_cur or (is_sel and focused));
 
-        // Format badge + duration on right
-        if (list_w >= 34) {
-            const c_fg = if (is_sel and focused) th.text_highlight else th.lcd_accent;
-            var cb: [10]u8 = undefined;
-            const cs = std.fmt.bufPrint(&cb, "[{s}]", .{tr.codecSlice()}) catch "[AUD]";
-            _ = term.putStr(list_x + list_w - 13, ry, 7, cs, c_fg, row_bg, false);
+        // Rounded Powerline format chip + duration on right
+        if (list_w >= 36) {
+            const chip_bg = if (is_cur) th.pill_primary_bg else th.pill_secondary_bg;
+            const chip_fg = if (is_cur) th.pill_primary_fg else th.lcd_accent;
+            const cs = std.mem.trim(u8, tr.codecSlice(), " ");
+            _ = term.drawRoundedChip(list_x + list_w - 14, ry, cs, chip_fg, chip_bg, row_bg, is_cur);
         }
         const ds = if (tr.duration_sec > 0.0) fmtTime(&dbuf, tr.duration_sec) else "--:--";
         _ = term.putStr(list_x + list_w - 6, ry, 6, ds, if (is_cur) th.text_highlight else th.text_muted, row_bg, is_cur);
     }
 
-    // Bottom Winamp-style Playlist Action Bar (+ADD / -REM / -DIR / CLR / DEMO)
+    // Bottom Winamp-style Playlist Action Bar with Rounded Powerline Chips!
     const fy = y + h - 1;
     var bx = x + 2;
-    bx += drawButton(term, bx, fy, " +ADD ", false, th, &view.hits.pl_btn_add) + 1;
-    bx += drawButton(term, bx, fy, " -REM ", false, th, &view.hits.pl_btn_rem) + 1;
-    bx += drawButton(term, bx, fy, " -DIR ", false, th, &view.hits.pl_btn_rem_dir) + 1;
-    bx += drawButton(term, bx, fy, " CLR ", false, th, &view.hits.pl_btn_clr) + 1;
+    bx += drawChipButton(term, bx, fy, "+ADD", false, th, th.chassis_bg, &view.hits.pl_btn_add) + 1;
+    bx += drawChipButton(term, bx, fy, "-REM", false, th, th.chassis_bg, &view.hits.pl_btn_rem) + 1;
+    bx += drawChipButton(term, bx, fy, "-DIR", false, th, th.chassis_bg, &view.hits.pl_btn_rem_dir) + 1;
+    bx += drawChipButton(term, bx, fy, "CLR", false, th, th.chassis_bg, &view.hits.pl_btn_clr) + 1;
     if (bx + 10 < x + w - 1) {
-        bx += drawButton(term, bx, fy, " +12 DEMO ", false, th, &view.hits.pl_btn_demo) + 1;
+        bx += drawChipButton(term, bx, fy, "+12 DEMO", false, th, th.chassis_bg, &view.hits.pl_btn_demo) + 1;
     }
     if (bx + 16 < x + w - 1) {
         _ = term.putStr(bx, fy, x + w - bx - 1, " [O]Dir [Del]Rem [Shift+D]RemDir", th.text_muted, th.chassis_bg, false);
@@ -1161,7 +1181,12 @@ fn drawStatusBar(
         _ = term.putStr(cx + 1, y, w - cx - 2, err_s, th.vu_peak, th.bg_outer, true);
     } else {
         const hints = " [Space]Play [V]Vis [T]Theme [P]Preset [O]Open [I]About [?]Help [Q]Quit";
-        _ = term.putStr(cx, y, w - cx - 1, hints, th.text_muted, th.bg_outer, false);
+        _ = term.putStr(cx, y, w - cx - 11, hints, th.text_muted, th.bg_outer, false);
+    }
+
+    // Right-aligned Powerline rounded version chip
+    if (w >= 90) {
+        _ = term.drawRoundedChip(x + w - 9, y, " v1.0 ", th.pill_secondary_fg, th.pill_secondary_bg, th.bg_outer, true);
     }
 }
 
@@ -1174,20 +1199,20 @@ fn drawBrowserModal(term: *Terminal, view: *AppView, browser: *pl_mod.FileBrowse
     term.drawBevelBox(mx, my, mw, mh, th.chassis_bg, th.bevel_hi, th.bevel_lo);
     drawTitleBar(term, th, mx + 1, my, mw - 2, "FILE & FOLDER BROWSER (MULTI-DRIVE)", "[ESC] CLOSE", true);
 
-    // Row my+1: Current path / Drives indicator + Quick Action Buttons
+    // Row my+1: Current path / Drives indicator + Quick Rounded Powerline Action Chips
     const path_display = if (browser.in_drives_view) "MY COMPUTER // WINDOWS DRIVES (Select a drive root)" else browser.cwd_path;
-    const btns_w: i32 = 42;
+    const btns_w: i32 = 40;
     _ = term.putStr(mx + 2, my + 1, @max(10, mw - btns_w - 4), path_display, th.lcd_accent, th.chassis_bg, true);
 
     var bx = mx + mw - 2;
-    bx -= 8;
-    _ = drawButton(term, bx, my + 1, " CLOSE ", false, th, &view.hits.br_btn_close);
-    bx -= 11;
-    _ = drawButton(term, bx, my + 1, " -REM DIR ", false, th, &view.hits.br_btn_rem_dir);
-    bx -= 11;
-    _ = drawButton(term, bx, my + 1, " +ADD DIR ", false, th, &view.hits.br_btn_add_dir);
-    bx -= 12;
-    _ = drawButton(term, bx, my + 1, " 󰋊 DRIVES ", browser.in_drives_view, th, &view.hits.br_btn_drives);
+    bx -= 7; // CLOSE
+    _ = drawChipButton(term, bx, my + 1, "CLOSE", false, th, th.chassis_bg, &view.hits.br_btn_close);
+    bx -= 11; // -REM DIR + gap
+    _ = drawChipButton(term, bx, my + 1, "-REM DIR", false, th, th.chassis_bg, &view.hits.br_btn_rem_dir);
+    bx -= 11; // +ADD DIR + gap
+    _ = drawChipButton(term, bx, my + 1, "+ADD DIR", false, th, th.chassis_bg, &view.hits.br_btn_add_dir);
+    bx -= 11; // 󰋊 DRIVES + gap
+    _ = drawChipButton(term, bx, my + 1, "󰋊 DRIVES", browser.in_drives_view, th, th.chassis_bg, &view.hits.br_btn_drives);
 
     const lx = mx + 2;
     const ly = my + 2;
@@ -1321,16 +1346,16 @@ fn drawAboutModal(term: *Terminal, view: *const AppView, th: *const Theme, w: i3
         _ = term.putStr(sub_ox, sub_y, banner_w - 2, sub_txt, th.text_highlight, th.lcd_bg, true);
     }
 
-    // Powerline Pills Row: Author, Repo, License
+    // Rounded Powerline Chips Row: Author, Repo, License
     var ry = banner_y + banner_h + 1;
     if (ry < my + mh - 2) {
         var px = mx + 2;
-        px += term.drawPowerlinePill(px, ry, "󰀄 Marcelo Frau", th.pill_primary_fg, th.pill_primary_bg, th.chassis_bg, true) + 1;
-        if (px + 22 < mx + mw - 2) {
-            px += term.drawPowerlinePill(px, ry, " @marcelofrau", th.pill_secondary_fg, th.pill_secondary_bg, th.chassis_bg, true) + 1;
+        px += term.drawRoundedChip(px, ry, " 󰀄 Marcelo Frau ", th.pill_primary_fg, th.pill_primary_bg, th.chassis_bg, true) + 1;
+        if (px + 20 < mx + mw - 2) {
+            px += term.drawRoundedChip(px, ry, "  @marcelofrau ", th.pill_secondary_fg, th.pill_secondary_bg, th.chassis_bg, true) + 1;
         }
-        if (px + 14 < mx + mw - 2) {
-            _ = term.drawPowerlinePill(px, ry, "󰿃 GPL-3.0", th.btn_active_fg, th.btn_active_bg, th.chassis_bg, true);
+        if (px + 13 < mx + mw - 2) {
+            _ = term.drawRoundedChip(px, ry, " 󰿃 GPL-3.0 ", th.btn_active_fg, th.btn_active_bg, th.chassis_bg, true);
         }
     }
 
