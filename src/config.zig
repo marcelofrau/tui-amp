@@ -40,6 +40,7 @@ pub const Settings = struct {
     last_track_idx: i32 = -1,
     last_pos_sec: f64 = 0.0,
     was_playing: bool = false,
+    nerd_font_notice_seen: bool = false,
     last_browser_dir: [std.fs.max_path_bytes]u8 = @splat(0),
     last_browser_dir_len: usize = 0,
 
@@ -58,11 +59,13 @@ pub const Settings = struct {
         const saved_dir_len = self.last_browser_dir_len;
         const saved_track = self.last_track_idx;
         const saved_pos = self.last_pos_sec;
+        const saved_notice = self.nerd_font_notice_seen;
         self.* = Settings{};
         self.last_browser_dir = saved_dir;
         self.last_browser_dir_len = saved_dir_len;
         self.last_track_idx = saved_track;
         self.last_pos_sec = saved_pos;
+        self.nerd_font_notice_seen = saved_notice;
     }
 };
 
@@ -244,6 +247,8 @@ pub const ConfigStore = struct {
                 s.last_pos_sec = @max(0.0, std.fmt.parseFloat(f64, val) catch s.last_pos_sec);
             } else if (std.mem.eql(u8, key, "was_playing")) {
                 s.was_playing = parseBool(val, s.was_playing);
+            } else if (std.mem.eql(u8, key, "nerd_font_notice_seen")) {
+                s.nerd_font_notice_seen = parseBool(val, s.nerd_font_notice_seen);
             } else if (std.mem.eql(u8, key, "last_browser_dir")) {
                 s.setBrowserDir(val);
             }
@@ -291,6 +296,7 @@ pub const ConfigStore = struct {
         appendFmt(&out, a, &line_buf, "last_track_idx={d}\n", .{s.last_track_idx});
         appendFmt(&out, a, &line_buf, "last_pos_sec={d:.2}\n", .{s.last_pos_sec});
         appendFmt(&out, a, &line_buf, "was_playing={d}\n", .{@intFromBool(s.was_playing)});
+        appendFmt(&out, a, &line_buf, "nerd_font_notice_seen={d}\n", .{@intFromBool(s.nerd_font_notice_seen)});
         if (s.last_browser_dir_len > 0) {
             out.appendSlice(a, "last_browser_dir=") catch {};
             out.appendSlice(a, s.browserDirSlice()) catch {};

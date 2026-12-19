@@ -95,6 +95,7 @@ pub const HitMap = struct {
     confirm_btn_recursive: Rect = .{},
     confirm_btn_flat: Rect = .{},
     confirm_btn_cancel: Rect = .{},
+    welcome_btn_ok: Rect = .{},
     cfg_list: Rect = .{},
     cfg_btn_save: Rect = .{},
     cfg_btn_reset: Rect = .{},
@@ -138,6 +139,7 @@ pub const AppView = struct {
     show_help: bool = false,
     show_about: bool = false,
     show_settings: bool = false,
+    show_welcome: bool = false,
     pending_add_dir: PendingAddDir = .{},
     settings_selected: usize = 0,
     settings_scroll: usize = 0,
@@ -232,7 +234,9 @@ pub fn render(
     drawStatusBar(term, view, engine, eq, th, 0, h - 1, w);
 
     // Modals rendered on top
-    if (browser.open) {
+    if (view.show_welcome) {
+        drawWelcomeModal(term, view, th, w, h);
+    } else if (browser.open) {
         drawBrowserModal(term, view, browser, th, w, h);
         if (view.pending_add_dir.active) {
             drawRecursivePromptModal(term, view, th, w, h);
@@ -1268,7 +1272,7 @@ fn drawStatusBar(
 
     // Right-aligned Powerline rounded version chip
     if (w >= 90) {
-        _ = term.drawRoundedChip(x + w - 11, y, " v1.2.0 ", th.pill_secondary_fg, th.pill_secondary_bg, th.bg_outer, true);
+        _ = term.drawRoundedChip(x + w - 11, y, " v1.2.1 ", th.pill_secondary_fg, th.pill_secondary_bg, th.bg_outer, true);
     }
 }
 
@@ -1459,7 +1463,7 @@ fn drawAboutModal(term: *Terminal, view: *const AppView, th: *const Theme, w: i3
     // Animated mini VU pulse bar under the logo inside the LCD
     const sub_y = banner_y + 5;
     if (sub_y < my + mh - 2) {
-        const sub_txt = " v1.2.0  •  Winamp 2.9x + AdTracker II / RAD Player in your Terminal ";
+        const sub_txt = " v1.2.1  •  Winamp 2.9x + AdTracker II / RAD Player in your Terminal ";
         const sub_ox = banner_x + @max(1, @divTrunc(banner_w - @as(i32, @intCast(sub_txt.len)), 2));
         _ = term.putStr(sub_ox, sub_y, banner_w - 2, sub_txt, th.text_highlight, th.lcd_bg, true);
     }
@@ -1658,4 +1662,48 @@ fn drawSettingsModal(
     const path_lbl = std.fmt.bufPrint(&pbuf, " Config: {s}", .{config_path}) catch " Config: config.ini";
     _ = term.putStr(mx + 2, my + mh - 3, mw - 4, path_lbl, th.lcd_accent, th.chassis_bg, false);
     _ = term.putStr(mx + 2, my + mh - 2, mw - 4, " [Up/Down] Select   [Left/Right/Enter/Click] Change Value   [S] Save   [Esc] Close", th.text_muted, th.chassis_bg, false);
+}
+
+fn drawWelcomeModal(term: *Terminal, view: *AppView, th: *const Theme, w: i32, h: i32) void {
+    const mw: i32 = @min(w - 4, 78);
+    const mh: i32 = @min(h - 2, 16);
+    const mx = @divTrunc(w - mw, 2);
+    const my = @divTrunc(h - mh, 2);
+
+    term.drawBevelBox(mx, my, mw, mh, th.chassis_bg, th.bevel_hi, th.bevel_lo);
+    drawTitleBar(term, th, mx + 1, my, mw - 2, "WELCOME TO TUI-AMP // NERD FONTS PREREQUISITE", "FIRST RUN", true);
+
+    const lx = mx + 2;
+    const ly = my + 1;
+    const lw = mw - 4;
+    const lh = @max(5, mh - 4);
+    term.drawLcdBox(lx, ly, lw, lh, th.lcd_bg, th.bevel_hi, th.bevel_lo);
+
+    const lines = [_]struct { txt: []const u8, hi: bool, accent: bool }{
+        .{ .txt = "  TUI-AMP requires a Nerd Font (Powerline + Font Awesome glyphs) for its", .hi = true, .accent = false },
+        .{ .txt = "  rounded Winamp chips, transport buttons, playlist icons & VU meters.", .hi = true, .accent = false },
+        .{ .txt = "", .hi = false, .accent = false },
+        .{ .txt = "  Glyph Test:                 ", .hi = false, .accent = true },
+        .{ .txt = "  If you see clean icons & rounded caps above, your terminal is all set!", .hi = false, .accent = false },
+        .{ .txt = "", .hi = false, .accent = false },
+        .{ .txt = "  Seeing boxes [?] or missing glyphs? Install a Nerd Font and select it:", .hi = true, .accent = false },
+        .{ .txt = "    • Recommended: JetBrainsMono NF, CaskaydiaCove NF, Hack NF, FiraCode NF", .hi = false, .accent = false },
+        .{ .txt = "    • Download:    https://www.nerdfonts.com/font-downloads", .hi = false, .accent = true },
+        .{ .txt = "    • Quick Keys:  [O] Open   [Y] MIDI Synth   [T] Skins   [Ctrl+P/F4] Settings", .hi = false, .accent = false },
+    };
+
+    const max_rows: usize = @intCast(@max(0, lh - 2));
+    for (lines, 0..) |line, i| {
+        if (i >= max_rows) break;
+        const ry = ly + 1 + @as(i32, @intCast(i));
+        const col = if (line.accent) th.lcd_accent else if (line.hi) th.text_highlight else th.lcd_fg;
+        _ = term.putStr(lx + 1, ry, lw - 2, line.txt, col, th.lcd_bg, line.hi or line.accent);
+    }
+
+    // Centered OK button (Font Awesome check icon U+F00C)
+    const btn_lbl = " GOT IT — LET'S PLAY! [Enter / Click]";
+    const btn_w: i32 = 40;
+    const bx = mx + @max(2, @divTrunc(mw - btn_w, 2));
+    const by = my + mh - 2;
+    _ = drawChipButton(term, bx, by, btn_lbl, true, th, th.chassis_bg, &view.hits.welcome_btn_ok);
 }

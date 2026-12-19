@@ -49,7 +49,7 @@ pub fn main(init: std.process.Init) !void {
 
     if (show_cli_help) {
         const help_txt =
-            \\TUI-AMP v1.2.0 — Winamp + AdTracker II / RAD Terminal Music Player (Zig)
+            \\TUI-AMP v1.2.1 — Winamp + AdTracker II / RAD Terminal Music Player (Zig)
             \\
             \\Usage:
             \\  tui-amp [files or folders...]
@@ -102,6 +102,11 @@ pub fn main(init: std.process.Init) !void {
 
     var view = ui.AppView{};
     applySettingsToApp(&settings, &view, &eq, engine, &playlist, &browser);
+
+    // First-run Nerd Fonts prerequisite notice (shown once until dismissed)
+    if (!settings.nerd_font_notice_seen) {
+        view.show_welcome = true;
+    }
 
     // Winamp-style startup: CLI args replace playlist; no args resumes last session & playlist!
     if (cli_paths.items.len > 0) {
@@ -339,6 +344,28 @@ fn handleKey(
             view.show_about = false;
             view.show_help = false;
             browser.open = false;
+        }
+        return true;
+    }
+
+    // Modal: First-Run Welcome & Nerd Fonts Prerequisite Notice
+    if (view.show_welcome) {
+        switch (ke.code) {
+            .enter, .escape => {
+                view.show_welcome = false;
+                settings.nerd_font_notice_seen = true;
+                persistState(store, settings, view, eq, engine, playlist, browser);
+            },
+            .char => {
+                const raw: u8 = if (ke.ch < 128) @intCast(ke.ch) else 0;
+                const c = std.ascii.toLower(raw);
+                if (c == ' ' or c == 'y' or c == 'q') {
+                    view.show_welcome = false;
+                    settings.nerd_font_notice_seen = true;
+                    persistState(store, settings, view, eq, engine, playlist, browser);
+                }
+            },
+            else => {},
         }
         return true;
     }
@@ -969,6 +996,15 @@ fn handleMouse(
     const my: i32 = @intCast(me.y);
     const h = &view.hits;
 
+    if (view.show_welcome) {
+        if (me.kind == .left_down or me.kind == .double_click) {
+            view.show_welcome = false;
+            settings.nerd_font_notice_seen = true;
+            persistState(store, settings, view, eq, engine, playlist, browser);
+        }
+        return;
+    }
+
     if (view.show_settings) {
         if (me.kind == .wheel_up and view.settings_selected > 0) view.settings_selected -= 1;
         if (me.kind == .wheel_down and view.settings_selected + 1 < ui.SETTINGS_COUNT) view.settings_selected += 1;
@@ -1318,7 +1354,10 @@ test "synth, dsp analyzer, and full UI render across all visualizers and themes"
             }
         }
     }
-    // Also exercise modal overlays (Settings, About, Help, Drives Browser)
+    // Also exercise modal overlays (Welcome, Settings, About, Help, Drives Browser)
+    view.show_welcome = true;
+    ui.render(&term, &view, engine, &eq, &analyzer, &playlist, &browser, &settings, "config.ini");
+    view.show_welcome = false;
     view.show_settings = true;
     ui.render(&term, &view, engine, &eq, &analyzer, &playlist, &browser, &settings, "config.ini");
     view.show_settings = false;

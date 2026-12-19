@@ -1,6 +1,6 @@
 .{
     .name = .tui_amp,
-    .version = "1.2.0",
+    .version = "1.2.1",
     .fingerprint = 0x10ab783d88005034,
     .minimum_zig_version = "0.17.0",
     .paths = .{
