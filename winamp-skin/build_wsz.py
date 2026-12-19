@@ -338,34 +338,47 @@ def build_main_bmp():
     return img
 
 
+def draw_unified_titlebar_band(img, draw, x, y, w, title, active, left_pad=14, right_pad=14):
+    """Unified 14px hardware titlebar shared identically by Main, Equalizer, and Playlist."""
+    top = (68, 84, 98) if active else (46, 56, 66)
+    bot = (36, 46, 54) if active else (28, 35, 42)
+    fill_brushed_metal(img, x, y, w, 14, top, bot)
+    draw_bevel(draw, x, y, w, 14, hi=BEVEL_HI if active else BEVEL_HI2, lo=BEVEL_LO)
+
+    # Identical 88px centered recessed dark title badge
+    pill_w = 88
+    px0 = x + (w - pill_w) // 2
+    px1 = px0 + pill_w - 1
+
+    # Horizontal metallic grip stripes flanking the pill
+    stripe_hi = CYAN_DIM if active else (36, 45, 54)
+    stripe_lo = (16, 24, 30)
+    for sx0, sx1 in [(x + left_pad, px0 - 5), (px1 + 5, x + w - right_pad)]:
+        if sx1 > sx0 + 2:
+            for sy in (y + 3, y + 6, y + 9):
+                draw.line([(sx0, sy), (sx1, sy)], fill=stripe_hi)
+                draw.line([(sx0, sy + 1), (sx1, sy + 1)], fill=stripe_lo)
+
+    # Recessed dark pill with centered emerald title + flanking cyan LEDs
+    draw.rectangle([px0, y + 2, px1, y + 11], fill=LCD_BG)
+    draw_bevel(draw, px0, y + 2, pill_w, 10, hi=BEVEL_HI2, lo=BEVEL_LO, inset=True)
+    text_w = len(title) * 5 - 1
+    tx = px0 + (pill_w - text_w) // 2
+    txt_col = EMERALD if active else TEXT_MUTED
+    draw_text_4x5(draw, tx, y + 5, title, txt_col, spacing=1)
+    led_col = CYAN if active else (30, 44, 52)
+    draw.rectangle([px0 + 4, y + 6, px0 + 6, y + 7], fill=led_col)
+    draw.rectangle([px1 - 6, y + 6, px1 - 4, y + 7], fill=led_col)
+
+
 # ===================== 2. TITLEBAR.BMP (344x87) =====================
 def build_titlebar_bmp():
     img = Image.new("RGB", (344, 87), STEEL_DARK)
     draw = ImageDraw.Draw(img)
 
     def draw_tb(y, active, shaded=False):
-        top = (68, 84, 98) if active else (46, 56, 66)
-        bot = (36, 46, 54) if active else (28, 35, 42)
-        fill_brushed_metal(img, 27, y, 275, 14, top, bot)
-        draw_bevel(draw, 27, y, 275, 14, hi=BEVEL_HI if active else BEVEL_HI2, lo=BEVEL_LO)
-        # Signature Winamp metallic horizontal grip stripes on left and right of title
-        stripe_hi = CYAN_DIM if active else (36, 45, 54)
-        stripe_lo = (16, 24, 30)
-        for sx0, sx1 in [(41, 116), (190, 268)]:
-            for sy in (y + 4, y + 7, y + 10):
-                draw.line([(sx0, sy), (sx1, sy)], fill=stripe_hi)
-                draw.line([(sx0, sy + 1), (sx1, sy + 1)], fill=stripe_lo)
-        # Centered dark Powerline pill badge with "TUI-AMP"
-        draw.rectangle([120, y + 2, 186, y + 11], fill=LCD_BG)
-        draw_bevel(draw, 120, y + 2, 67, 10, hi=BEVEL_HI2, lo=BEVEL_LO, inset=True)
-        txt_col = EMERALD if active else TEXT_MUTED
-        draw_text_4x5(draw, 134, y + 5, "TUI-AMP", txt_col, spacing=1)
-        # Micro cyan accent dots flanking title
-        if active:
-            draw.rectangle([124, y + 6, 126, y + 7], fill=CYAN)
-            draw.rectangle([180, y + 6, 182, y + 7], fill=CYAN)
+        draw_unified_titlebar_band(img, draw, 27, y, 275, "TUI-AMP", active, left_pad=17, right_pad=34)
         if shaded:
-            # Windowshade dark LCD strip
             draw_lcd_well(img, draw, 110, y + 2, 86, 10, grid=False)
 
     draw_tb(0, active=True, shaded=False)
@@ -704,18 +717,14 @@ def build_eqmain_bmp():
     fill_brushed_metal(img, 0, 0, 275, 116, STEEL_TOP, STEEL_BOT)
     draw_bevel(draw, 0, 0, 275, 116, hi=BEVEL_HI, lo=BEVEL_LO)
 
-    # Active & Inactive EQ titlebars stored at y=134 and y=149 (and top y=0)
+    # Active & Inactive EQ titlebars stored at y=134 and y=149 (and top y=0) — IDENTICAL to Main!
     def draw_eq_tb(y, active):
-        top = (68, 84, 98) if active else (46, 56, 66)
-        bot = (36, 46, 54) if active else (28, 35, 42)
-        fill_brushed_metal(img, 0, y, 275, 14, top, bot)
-        draw_bevel(draw, 0, y, 275, 14, hi=BEVEL_HI if active else BEVEL_HI2, lo=BEVEL_LO)
-        for sx0, sx1 in [(12, 82), (192, 260)]:
-            for sy in (y + 4, y + 7, y + 10):
-                draw.line([(sx0, sy), (sx1, sy)], fill=CYAN_DIM if active else (36, 45, 54))
-        draw.rectangle([86, y + 2, 188, y + 11], fill=LCD_BG)
-        draw_bevel(draw, 86, y + 2, 103, 10, hi=BEVEL_HI2, lo=BEVEL_LO, inset=True)
-        draw_text_4x5(draw, 102, y + 5, "EQUALIZER", CYAN if active else TEXT_MUTED)
+        draw_unified_titlebar_band(img, draw, 0, y, 275, "EQUALIZER", active, left_pad=10, right_pad=16)
+        # Matching top-right close button chrome
+        draw_machined_button(img, draw, 264, y + 2, 9, 9, pressed=False)
+        c = CRIMSON if active else TEXT_MUTED
+        draw.line([(266, y + 4), (270, y + 8)], fill=c)
+        draw.line([(270, y + 4), (266, y + 8)], fill=c)
 
     draw_eq_tb(0, True)
     draw_eq_tb(134, True)
@@ -816,45 +825,132 @@ def build_eqmain_bmp():
 
 
 # ===================== 12. PLEDIT.BMP (280x186) & PLEDIT.TXT =====================
+def draw_seamless_vertical_rail(img, x, y, w, h, left_edge=True):
+    """Horizontally-shaded steel rail that is 100% uniform vertically so it tiles with ZERO seams."""
+    px = img.load()
+    for xx in range(w):
+        t = xx / max(1, w - 1)
+        if left_edge:
+            if xx == 0:
+                col = BEVEL_HI
+            elif xx == 1:
+                col = BEVEL_HI2
+            elif xx == w - 2:
+                col = BEVEL_LO2
+            elif xx == w - 1:
+                col = LCD_BORDER_LO
+            else:
+                col = lerp_col((54, 66, 76), (36, 44, 52), t)
+        else:
+            if xx == 0:
+                col = LCD_BORDER_HI
+            elif xx == w - 2:
+                col = BEVEL_LO2
+            elif xx == w - 1:
+                col = BEVEL_LO
+            else:
+                col = lerp_col((48, 59, 68), (34, 42, 50), t)
+        for yy in range(h):
+            px[x + xx, y + yy] = col
+
+
 def build_pledit():
     img = Image.new("RGB", (280, 186), STEEL_DARK)
     draw = ImageDraw.Draw(img)
 
     # Row 0 (y=0..19 active) & Row 1 (y=21..40 inactive)
+    # Exact Winamp pledit.bmp tile coordinates:
+    #   Left corner:   x=0..24   (w=25)
+    #   Center title:  x=26..125 (w=100)
+    #   Stretch tile:  x=127..151 (w=25)
+    #   Right corner:  x=153..177 (w=25)
     for y, active in [(0, True), (21, False)]:
-        top = (66, 80, 94) if active else (46, 56, 66)
-        bot = (34, 42, 50) if active else (28, 34, 42)
-        fill_brushed_metal(img, 0, y, 275, 20, top, bot)
-        draw_bevel(draw, 0, y, 275, 20, hi=BEVEL_HI if active else BEVEL_HI2, lo=BEVEL_LO)
-        # Title bar center (x=26..125, 100x20)
-        draw.rectangle([30, y + 4, 121, y + 15], fill=LCD_BG)
-        draw_bevel(draw, 30, y + 4, 92, 12, hi=BEVEL_HI2, lo=BEVEL_LO, inset=True)
-        draw_text_4x5(draw, 46, y + 8, "PLAYLIST", EMERALD if active else TEXT_MUTED)
-        # Grip stripes tile (x=127..151, 25x20)
-        for sy in (y + 6, y + 10, y + 14):
-            draw.line([(127, sy), (151, sy)], fill=CYAN_DIM if active else (36, 44, 52))
-        # Top-right tile buttons (x=250..274: shade + close chrome)
-        draw_machined_button(img, draw, 254, y + 5, 9, 9, pressed=False)
-        draw.line([(256, y + 8), (260, y + 8)], fill=WHITE_GLOW)
-        draw.rectangle([256, y + 10, 260, y + 11], outline=WHITE_GLOW)
-        draw_machined_button(img, draw, 264, y + 5, 9, 9, pressed=False)
-        draw.line([(266, y + 7), (270, y + 11)], fill=CRIMSON if active else TEXT_MUTED)
-        draw.line([(270, y + 7), (266, y + 11)], fill=CRIMSON if active else TEXT_MUTED)
+        top = (68, 84, 98) if active else (46, 56, 66)
+        bot = (36, 46, 54) if active else (28, 35, 42)
+        stripe_hi = CYAN_DIM if active else (36, 45, 54)
+        stripe_lo = (16, 24, 30)
+        hi_col = BEVEL_HI if active else BEVEL_HI2
 
-    # Left border tile (0,42, 12x29) & Right border + scrollbar track (31,42, 20x29)
-    fill_brushed_metal(img, 0, 42, 12, 29, STEEL_TOP, STEEL_BOT)
-    draw.line([(0, 42), (0, 70)], fill=BEVEL_HI)
-    draw.line([(11, 42), (11, 70)], fill=LCD_BORDER_LO)
+        # Draw each of the 4 exact horizontal title tiles (top 14px = identical unified titlebar, bottom 6px = steel transition)
+        for tx, tw in [(0, 25), (26, 100), (127, 25), (153, 25)]:
+            fill_brushed_metal(img, tx, y, tw, 14, top, bot)
+            draw.line([(tx, y), (tx + tw - 1, y)], fill=hi_col)
+            draw.line([(tx, y + 13), (tx + tw - 1, y + 13)], fill=BEVEL_LO)
+            # Bottom 6px chassis lip directly matching the seamless vertical rails below!
+            fill_brushed_metal(img, tx, y + 14, tw, 6, (44, 54, 62), (40, 49, 57))
+            draw.line([(tx, y + 14), (tx + tw - 1, y + 14)], fill=BEVEL_HI2)
+            draw.line([(tx, y + 19), (tx + tw - 1, y + 19)], fill=LCD_BORDER_LO)
 
-    fill_brushed_metal(img, 31, 42, 20, 29, STEEL_TOP, STEEL_BOT)
+        # Left corner tile (0..24): left outer bevel + start of grip stripes
+        draw.line([(0, y), (0, y + 19)], fill=hi_col)
+        draw.line([(1, y + 14), (1, y + 19)], fill=BEVEL_HI2)
+        for sy in (y + 3, y + 6, y + 9):
+            draw.line([(8, sy), (24, sy)], fill=stripe_hi)
+            draw.line([(8, sy + 1), (24, sy + 1)], fill=stripe_lo)
+
+        # Stretch tile (127..151): seamless continuous 3-line grip stripes across entire 25px width
+        for sy in (y + 3, y + 6, y + 9):
+            draw.line([(127, sy), (151, sy)], fill=stripe_hi)
+            draw.line([(127, sy + 1), (151, sy + 1)], fill=stripe_lo)
+
+        # Center title tile (26..125, w=100): exact same 88px centered pill as Main & Equalizer!
+        pill_w = 88
+        px0 = 26 + (100 - pill_w) // 2  # = 32
+        px1 = px0 + pill_w - 1          # = 119
+        # Connect stripes right up to the pill
+        for sx0, sx1 in [(26, px0 - 2), (px1 + 2, 125)]:
+            for sy in (y + 3, y + 6, y + 9):
+                draw.line([(sx0, sy), (sx1, sy)], fill=stripe_hi)
+                draw.line([(sx0, sy + 1), (sx1, sy + 1)], fill=stripe_lo)
+        draw.rectangle([px0, y + 2, px1, y + 11], fill=LCD_BG)
+        draw_bevel(draw, px0, y + 2, pill_w, 10, hi=BEVEL_HI2, lo=BEVEL_LO, inset=True)
+        title = "PLAYLIST"
+        text_w = len(title) * 5 - 1
+        draw_text_4x5(draw, px0 + (pill_w - text_w) // 2, y + 5, title, EMERALD if active else TEXT_MUTED, spacing=1)
+        led_col = CYAN if active else (30, 44, 52)
+        draw.rectangle([px0 + 4, y + 6, px0 + 6, y + 7], fill=led_col)
+        draw.rectangle([px1 - 6, y + 6, px1 - 4, y + 7], fill=led_col)
+
+        # Right corner tile (153..177): shade & close buttons at exact Winamp coords + right outer bevel
+        draw.line([(177, y), (177, y + 19)], fill=BEVEL_LO)
+        draw_machined_button(img, draw, 155, y + 2, 9, 9, pressed=False)
+        draw.line([(157, y + 5), (161, y + 5)], fill=WHITE_GLOW if active else TEXT_MUTED)
+        draw.rectangle([157, y + 7, 161, y + 8], outline=WHITE_GLOW if active else TEXT_MUTED)
+        draw_machined_button(img, draw, 166, y + 2, 9, 9, pressed=False)
+        c = CRIMSON if active else TEXT_MUTED
+        draw.line([(168, y + 4), (172, y + 8)], fill=c)
+        draw.line([(172, y + 4), (168, y + 8)], fill=c)
+
+    # Bottom stretch tile (x=179..203, y=0..37, 25x38) for horizontal playlist resize
+    fill_brushed_metal(img, 179, 0, 25, 38, STEEL_MID, STEEL_BOT)
+    draw.line([(179, 0), (203, 0)], fill=BEVEL_HI2)
+    draw.line([(179, 37), (203, 37)], fill=BEVEL_LO)
+
+    # SEAMLESS Left border tile (0,42, 12x29) & Right border + scrollbar groove (31,42, 20x29)
+    # Zero vertical gradient -> zero repeating banding at ANY playlist height!
+    draw_seamless_vertical_rail(img, 0, 42, 12, 29, left_edge=True)
+    draw_seamless_vertical_rail(img, 31, 42, 20, 29, left_edge=False)
+    # Recessed scrollbar track inside right rail (x=36..43, y=42..70)
     draw.rectangle([36, 42, 43, 70], fill=LCD_BG)
-    draw.line([(50, 42), (50, 70)], fill=BEVEL_LO)
+    draw.line([(35, 42), (35, 70)], fill=BEVEL_LO)
+    draw.line([(44, 42), (44, 70)], fill=BEVEL_HI2)
+    draw.line([(39, 42), (39, 70)], fill=(14, 28, 34))
+    draw.line([(40, 42), (40, 70)], fill=(14, 28, 34))
+
+    # Pressed close (52,42) & shade (62,42) buttons
+    draw_machined_button(img, draw, 52, 42, 9, 9, pressed=True)
+    draw.line([(54, 44), (58, 48)], fill=WHITE_GLOW)
+    draw.line([(58, 44), (54, 48)], fill=WHITE_GLOW)
+    draw_machined_button(img, draw, 62, 42, 9, 9, pressed=True)
+    draw.rectangle([64, 45, 68, 48], outline=CYAN_BRIGHT)
 
     # Scrollbar thumbs: normal (52,53, 8x18), pressed (61,53, 8x18)
     draw_machined_button(img, draw, 52, 53, 8, 18, pressed=False)
-    draw.line([(54, 61), (57, 61)], fill=CYAN)
+    draw.line([(54, 60), (57, 60)], fill=CYAN)
+    draw.line([(54, 63), (57, 63)], fill=CYAN)
     draw_machined_button(img, draw, 61, 53, 8, 18, pressed=True)
-    draw.line([(63, 61), (66, 61)], fill=EMERALD)
+    draw.line([(63, 60), (66, 60)], fill=EMERALD_BRIGHT)
+    draw.line([(63, 63), (66, 63)], fill=EMERALD_BRIGHT)
 
     # Bottom bar left (0,72, 125x38) with ADD / REM / SEL / MISC buttons
     fill_brushed_metal(img, 0, 72, 125, 38, STEEL_MID, STEEL_BOT)
@@ -865,16 +961,18 @@ def build_pledit():
         draw_text_3x5(draw, bx + 6, 88, lbl, CYAN)
     draw_rivet(draw, 5, 104)
 
-    # Bottom bar right (126,72, 150x38) with time LCD & LIST OPTS
+    # Bottom bar right (126,72, 150x38) with properly positioned time LCD & LIST OPTS + resize grip
     fill_brushed_metal(img, 126, 72, 150, 38, STEEL_MID, STEEL_BOT)
     draw_bevel(draw, 126, 72, 150, 38, hi=BEVEL_HI2, lo=BEVEL_LO)
-    draw_lcd_well(img, draw, 134, 81, 84, 18, grid=False)
-    draw_machined_button(img, draw, 224, 82, 34, 16, pressed=False)
-    draw_text_3x5(draw, 232, 88, "LIST", EMERALD)
-    draw_rivet(draw, 270, 104)
-
-    # Bottom stretch tile (179,0, 25x38)
-    fill_brushed_metal(img, 179, 0, 25, 38, STEEL_MID, STEEL_BOT)
+    # Winamp renders playlist time at y_win = bottom + 10..17 -> y_bmp = 79..94, x_bmp = 130..212
+    draw_lcd_well(img, draw, 130, 79, 82, 16, grid=False)
+    draw_machined_button(img, draw, 223, 82, 34, 16, pressed=False)
+    draw_text_3x5(draw, 231, 88, "LIST", EMERALD)
+    # Crisp diagonal hardware resize grip in bottom-right corner
+    for d in range(3):
+        off = d * 3
+        draw.line([(263 + off, 107), (272, 98 + off)], fill=BEVEL_HI)
+        draw.line([(264 + off, 107), (272, 99 + off)], fill=BEVEL_LO)
 
     # Popup button strips (y=111..185) so ADD/REM/SEL/MISC menus match palette
     fill_brushed_metal(img, 0, 111, 250, 75, STEEL_MID, STEEL_DARK)
@@ -929,8 +1027,8 @@ def build_viscolor_txt():
 
 # ===================== 14. ASSEMBLED VISUAL PREVIEW (2x CRISP PIXEL SCALE) =====================
 def build_preview(main_img, tb_img, cb_img, num_img, txt_img, ms_img, pp_img, pos_img, vol_img, bal_img, sr_img, eq_img, pl_img):
-    # Assemble exact Winamp 2.x 3-window stack (275 x 348 -> scaled 2x to 550 x 696 with dark frame)
-    canvas = Image.new("RGB", (275, 348), BG_OUTER)
+    # --- PLAYLIST WINDOW (y=232..405, tall stretched to prove seamless tiling!) ---
+    canvas = Image.new("RGB", (275, 406), BG_OUTER)
     draw = ImageDraw.Draw(canvas)
 
     # --- MAIN WINDOW (y=0..115) ---
@@ -1003,19 +1101,19 @@ def build_preview(main_img, tb_img, cb_img, num_img, txt_img, ms_img, pp_img, po
         pts.append((gx, gy))
     draw.line(pts, fill=CYAN_BRIGHT, width=2)
 
-    # --- PLAYLIST WINDOW (y=232..347) ---
+    # --- PLAYLIST WINDOW (y=232..405, tall 4-tile vertical stretch) ---
     canvas.paste(pl_img.crop((0, 0, 25, 20)), (0, 232))
     canvas.paste(pl_img.crop((26, 0, 126, 20)), (87, 232))
     for tx in [25, 50, 62, 187, 212, 237]:
         canvas.paste(pl_img.crop((127, 0, 152, 20)), (tx, 232))
-    canvas.paste(pl_img.crop((250, 0, 275, 20)), (250, 232))
-    for ty in [252, 281]:
+    canvas.paste(pl_img.crop((153, 0, 178, 20)), (250, 232))
+    for ty in [252, 281, 310, 339]:
         canvas.paste(pl_img.crop((0, 42, 12, 71)), (0, ty))
         canvas.paste(pl_img.crop((31, 42, 51, 71)), (255, ty))
-    draw.rectangle([12, 252, 254, 309], fill=LCD_BG)
+    draw.rectangle([12, 252, 254, 367], fill=LCD_BG)
     canvas.paste(pl_img.crop((52, 53, 60, 71)), (260, 256))
-    canvas.paste(pl_img.crop((0, 72, 125, 110)), (0, 310))
-    canvas.paste(pl_img.crop((126, 72, 276, 110)), (125, 310))
+    canvas.paste(pl_img.crop((0, 72, 125, 110)), (0, 368))
+    canvas.paste(pl_img.crop((126, 72, 276, 110)), (125, 368))
 
     # Playlist tracks preview
     tracks = [
@@ -1024,6 +1122,9 @@ def build_preview(main_img, tb_img, cb_img, num_img, txt_img, ms_img, pp_img, po
         ("3. ADLIB MIDNIGHT (OPL2)", "1:55", False),
         ("4. KEYGEN CASCADE (FT2)", "1:34", False),
         ("5. 8-BIT BOSS RUSH (MOD)", "1:30", False),
+        ("6. AMIGA RAINDROPS (MOD)", "1:56", False),
+        ("7. CRACKTRO STARLIGHT (XM)", "1:32", False),
+        ("8. DUNGEON OF OPL2 (A2M)", "1:50", False),
     ]
     for idx, (name, dur, cur) in enumerate(tracks):
         ty = 256 + idx * 10
@@ -1032,7 +1133,7 @@ def build_preview(main_img, tb_img, cb_img, num_img, txt_img, ms_img, pp_img, po
         col = CYAN_BRIGHT if cur else EMERALD
         draw_text_4x5(draw, 16, ty, name, col)
         draw_text_3x5(draw, 234, ty, dur, col)
-    draw_text_3x5(draw, 146, 324, "01:45 / 20:52", EMERALD)
+    draw_text_3x5(draw, 141, 381, "01:45 / 20:52", EMERALD)
 
     # Upscale 2x with crisp nearest-neighbor pixel art + dark gallery frame
     scaled = canvas.resize((canvas.width * 2, canvas.height * 2), Image.Resampling.NEAREST)
