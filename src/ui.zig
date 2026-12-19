@@ -4,6 +4,7 @@ const themes = @import("themes.zig");
 const dsp = @import("dsp.zig");
 const audio = @import("audio.zig");
 const pl_mod = @import("playlist.zig");
+const formats = @import("formats.zig");
 
 const Terminal = term_mod.Terminal;
 const BrailleCanvas = term_mod.BrailleCanvas;
@@ -65,6 +66,8 @@ pub const HitMap = struct {
     btn_help: Rect = .{},
     btn_about: Rect = .{},
     btn_demo: Rect = .{},
+    btn_sub_prev: Rect = .{},
+    btn_sub_next: Rect = .{},
     time_lcd: Rect = .{},
     seek_bar: Rect = .{},
     vol_bar: Rect = .{},
@@ -389,6 +392,22 @@ fn drawMainDeck(
 
         if (bx + 10 < rx_area + rw_area) {
             bx += term.drawRoundedChip(bx, y + 4, "STEREO", th.btn_active_fg, th.btn_active_bg, th.chassis_bg, true) + 1;
+        }
+
+        // Multi-subsong selector chips for console ROM rips & multi-subsong trackers (NSF/GBS/HES/KSS/MOD/XM/FSB...)
+        const supports_sub = if (cur_track) |ct| (!ct.is_demo and (if (formats.lookup(ct.path)) |fi| fi.supports_subsong else false)) else false;
+        if (supports_sub and bx + 15 < rx_area + rw_area) {
+            const sub_num = engine.getSubsong() + 1;
+            bx += drawChipButton(term, bx, y + 4, "-", false, th, th.chassis_bg, &view.hits.btn_sub_prev);
+            const sub_s = std.fmt.bufPrint(&spec_buf, "SUB #{d:0>2}", .{sub_num}) catch "SUB #01";
+            bx += term.drawRoundedChip(bx, y + 4, sub_s, th.text_highlight, th.lcd_bg, th.chassis_bg, true);
+            bx += drawChipButton(term, bx, y + 4, "+", false, th, th.chassis_bg, &view.hits.btn_sub_next) + 1;
+        } else {
+            var b_buf: [24]u8 = undefined;
+            const b_lbl = engine.getActiveBackend(&b_buf);
+            if (b_lbl.len > 0 and bx + @as(i32, @intCast(b_lbl.len)) + 3 < rx_area + rw_area) {
+                bx += term.drawRoundedChip(bx, y + 4, b_lbl, th.lcd_accent, th.lcd_bg, th.chassis_bg, false) + 1;
+            }
         }
 
         // Live mini-spectrum sparkline on right end of tech-spec row if room
@@ -1271,6 +1290,7 @@ fn drawHelpModal(term: *Terminal, th: *const Theme, w: i32, h: i32) void {
         "  PLAYBACK (Winamp Classic + Modern)",
         "    Space / X / C   Play / Pause          S           Stop",
         "    Z / B / < / >   Prev / Next Track     Left/Right  Seek -5s / +5s",
+        "    ( / )           Prev / Next Subsong (NES/GB/PCE/MSX/Trackers/FSB)",
         "    + / - / Up/Dn   Volume (or navigate)  M           Mute",
         "    [ / ]           Stereo Balance L/R    R / F       Repeat / Shuffle",
         "",
@@ -1371,7 +1391,7 @@ fn drawAboutModal(term: *Terminal, view: *const AppView, th: *const Theme, w: i3
             .{ .key = "LICENSE    ", .val = "GNU General Public License v3.0 (GPL-3.0) — Free & Open Source", .accent = false },
             .{ .key = "LANGUAGE   ", .val = "Zig 0.17.1 (Zero-flicker 60 FPS TrueColor TUI + Native DSP)", .accent = false },
             .{ .key = "AUDIO OUT  ", .val = "Windows WinMM (waveOut low-latency quad-buffered PCM 44.1kHz)", .accent = false },
-            .{ .key = "DECODER    ", .val = "FFmpeg & FFprobe (MP3/FLAC/OGG/OPUS + libopenmpt MOD/XM/IT + GME)", .accent = false },
+            .{ .key = "DECODERS   ", .val = "FFmpeg (openmpt/gme) + vgmstream + zxtune123 + sidplayfp (165+ fmts)", .accent = false },
             .{ .key = "DSP & VIS  ", .val = "10-Band Biquad EQ, Radix-2 Cooley-Tukey FFT, Stereo VU & Phase", .accent = false },
             .{ .key = "FM SYNTH   ", .val = "Built-in 8-Ch OPL2 / RAD / FT2 Synthesizer (12 Original Tracks)", .accent = false },
             .{ .key = "FONTS / UI ", .val = "Nerd Fonts + Powerline Chevrons + 2x4 Braille Sub-pixel Canvas", .accent = false },

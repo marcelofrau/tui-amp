@@ -49,6 +49,19 @@ Designed for modern terminals with **Nerd Fonts**, **Powerline** glyphs, 24-bit 
 - **Full Windows Multi-Drive Support**: detects every mounted drive (`C:\`, `D:\`, `H:\`, network shares, removable drives) with volume labels and drive types via `GetLogicalDrives` / `GetVolumeInformationW`
 - **Winamp-style Folder Management**: recursively **Add Folder (`A`)** without duplicates, **Remove Folder (`R` in browser / `Shift+D` or `-DIR` in playlist)**, queue items with `Space`, and manage tracks with `+ADD`, `-REM`, `-DIR`, `CLR`, and `+12 DEMO`
 
+### Universal 165+ Format Support (Modern, Vintage, Trackers & Console VGM)
+TUI-AMP automatically routes each file to the best available decoder (**FFmpeg** with `libopenmpt`/`libgme`, **vgmstream-cli**, **zxtune123**, **sidplayfp**, **timidity**) and displays platform badges (`NES`, `SNES`, `GB`, `MD`, `PS1`, `N64`, `WII`, `GCN`, `C64`, `RAD`, `XM`, `FLAC`, `OPUS`...) plus **multi-subsong switching** (`(` / `)` or `Shift+←/→`) for ROM rips and multi-stream banks:
+
+| Category | Formats & Platforms | Decoder Engine |
+|---|---|---|
+| **Modern & Hi-Res Lossless** | `FLAC`, `WAV`, `W64`, `AIFF`, `ALAC`, `WavPack (.wv)`, `Monkey's Audio (.ape)`, `TTA`, `TAK`, `Shorten (.shn)`, `DSD (.dsf/.dff)`, `CAF`, `QOA`, `RKA`, `OptimFROG` | `FFmpeg` |
+| **Modern & Classic Lossy** | `MP3/MP2/MP1`, `OGG`, `OPUS`, `M4A/AAC`, `WMA`, `Musepack (.mpc)`, `AC3/EAC3`, `DTS`, `TrueHD/MLP`, `LC3`, `Speex`, `AMR`, `RealAudio (.ra/.rm)`, `ATRAC (.oma)` | `FFmpeg` |
+| **Vintage Computer Audio** | `Sun AU (.au/.snd)`, `Sound Blaster VOC (.voc)`, `Amiga IFF/8SVX`, `AVR`, `PAF`, `SDS` | `FFmpeg` |
+| **Classic Trackers (45+)** | `MOD`, `XM`, `S3M`, `IT`, `MPTM`, `MED/MMD0-3`, `STM`, `MTM`, `669`, `OKT`, `FAR`, `ULT`, `AMF`, `AMS`, `DSM`, `GDM`, `UMX`, `PTM`, `PSM`, `J2B`, `DBM`, `DIGI`, `DTM`, `DM`, `MDL`, `MO3`, `MT2`, `PLM`, `SFX`, `STK`, `WOW`, `IMF` | `FFmpeg (libopenmpt)` |
+| **8-bit / 16-bit Consoles** | **NES** (`.nsf/.nsfe`), **SNES** (`.spc`), **Game Boy** (`.gbs`), **Mega Drive / Genesis / SMS** (`.vgm/.vgz/.gym`), **PC Engine** (`.hes`), **MSX** (`.kss`), **ZX Spectrum** (`.ay`), **Atari 8-bit** (`.sap`) | `FFmpeg (libgme)` |
+| **32-bit / 64-bit / Modern Consoles** | **PS1** (`.xa/.str/.vag/.vb/.spu`), **PS2/PS3/PSP/Vita** (`.svag/.ads/.ss2/.vpk/.msf/.xvag/.at3/.at9`), **GameCube/Wii/Wii U/3DS/Switch** (`.brstm/.bfstm/.bcstm/.bwstm/.bwav/.dsp/.hps/.ast/.rsd/.idsp/.mca`), **Dreamcast/CRI** (`.adx/.ahx/.aix/.dcstr`), **Xbox** (`.xwb/.xwma`), **Wwise/FMOD** (`.wem/.fsb/.bank`) | `vgmstream-cli` / `FFmpeg` |
+| **Emulated CPU Console Rips & Retro** | **PS1** (`.psf/.minipsf`), **PS2** (`.psf2`), **N64** (`.usf/.miniusf`), **GBA** (`.gsf`), **NDS** (`.2sf`), **Saturn** (`.ssf`), **Dreamcast** (`.minidsf`), **C64** (`.sid`), **AdLib OPL2** (`.rad/.a2m/.dro/.hsc/.d00/.cmf/.rol`), **Amiga/ST/ZX** (`.hvl/.tfmx/.ym/.sndh/.pt3/.vtx`), **MIDI** (`.mid/.midi`) | `zxtune123` / `sidplayfp` / `timidity` |
+
 ### 5 Curated Retro Themes (`T`)
 | # | Theme | Aesthetic |
 |---|---|---|
@@ -75,7 +88,10 @@ Launch `tui-amp` with zero arguments (or press `D`) to play **12 original multi-
 - **OS**: Windows 10 / 11 (uses native `winmm` + `kernel32` Console API)
 - **Terminal**: Any TrueColor VT terminal with a **Nerd Font** (Windows Terminal, WezTerm, Alacritty, Kitty, etc.)
 - **Build**: [Zig 0.17.0+](https://ziglang.org/download/)
-- **Runtime (optional for external files)**: `ffmpeg` and `ffprobe` in `PATH` (supports MP3, FLAC, WAV, OGG, OPUS, M4A, AAC, WMA, plus tracker/chiptune formats `.mod`, `.xm`, `.s3m`, `.it`, `.vgm`, `.nsf`, `.spc` when built with `libopenmpt`/`libgme`)
+- **Runtime (optional for external files)**:
+  - `ffmpeg` and `ffprobe` in `PATH` (full build with `libopenmpt` + `libgme` unlocks modern/legacy audio, 45+ trackers, and NES/SNES/GB/Mega Drive/PCE/MSX/ZX/Atari)
+  - Optional: `vgmstream-cli` (`scoop install vgmstream`) for 500+ PlayStation/Nintendo/Sega/Xbox/Wwise/FMOD console streams
+  - Optional: `zxtune123`, `sidplayfp`, or `timidity` in `PATH` for emulated CPU console rips (`.psf`/`.usf`/`.gsf`/`.2sf`/`.ssf`), C64 `.sid`, AdLib OPL2 `.rad`/`.a2m`, and `.mid`
 
 ---
 
@@ -110,6 +126,7 @@ zig build test
 | `S` | Stop |
 | `Z` / `B` or `<` / `>` | Previous / Next Track |
 | `←` / `→` | Seek `-5s` / `+5s` (or select EQ band when EQ focused) |
+| `(` / `)` or `Shift+←` / `Shift+→` | Previous / Next Subsong (NES/GB/PCE/MSX/Trackers/FSB) |
 | `↑` / `↓` (or `J` / `K`) | Navigate Playlist (or adjust EQ dB when EQ focused) |
 | `+` / `-` / `M` | Volume Up / Down / Mute |
 | `[` / `]` | Stereo Balance Left / Right |
@@ -143,6 +160,7 @@ tui-amp/
     ├── dsp.zig         # 10-band stereo biquad EQ, Radix-2 FFT, VU/Peak-Hold, Phase & Tracker analyzer
     ├── synth.zig       # Pure-Zig 8-channel OPL2 / RAD / FT2 FM synthesizer (12 tracks)
     ├── audio.zig       # Native Windows WinMM quad-buffered audio thread + FFmpeg/FFprobe pipeline
+    ├── formats.zig     # Universal 165+ format registry & platform badges (Modern/Trackers/Consoles)
     ├── playlist.zig    # Playlist manager, recursive folder scanner, Windows multi-drive file browser
     └── ui.zig          # Winamp + AdTracker II layout renderer, hit-testing, Browser, Help & About modals
 ```

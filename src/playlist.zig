@@ -1,6 +1,7 @@
 const std = @import("std");
 const audio = @import("audio.zig");
 const synth = @import("synth.zig");
+const formats = @import("formats.zig");
 
 // Windows Drive Discovery APIs (kernel32)
 extern "kernel32" fn GetLogicalDrives() callconv(.winapi) u32;
@@ -62,23 +63,8 @@ pub const Track = struct {
     }
 };
 
-const SUPPORTED_EXTS = [_][]const u8{
-    ".mp3", ".flac", ".wav", ".ogg", ".opus", ".m4a", ".aac", ".wma",
-    ".aiff", ".aif", ".wv", ".ape", ".webm", ".mp4", ".mkv", ".mka",
-    // Classic trackers & chiptune formats supported by FFmpeg (libopenmpt / libgme / etc.)
-    ".mod", ".xm", ".s3m", ".it", ".mptm", ".stm", ".mtm", ".669",
-    ".med", ".okt", ".far", ".ult", ".amf", ".dsm", ".gdm", ".umx",
-    ".vgm", ".vgz", ".nsf", ".nsfe", ".spc", ".gbs", ".hes", ".kss",
-    ".ay", ".sap", ".gym", ".sid", ".rad", ".a2m",
-};
-
 pub fn isSupportedAudio(name: []const u8) bool {
-    const ext = std.fs.path.extension(name);
-    if (ext.len == 0) return false;
-    for (SUPPORTED_EXTS) |e| {
-        if (std.ascii.eqlIgnoreCase(ext, e)) return true;
-    }
-    return false;
+    return formats.isSupported(name);
 }
 
 /// Case-insensitive Windows path prefix check with directory boundary enforcement
@@ -187,13 +173,10 @@ pub const Playlist = struct {
         const ext = std.fs.path.extension(base);
         const stem = if (ext.len > 0 and ext.len < base.len) base[0 .. base.len - ext.len] else base;
 
+        const badge = formats.badgeFor(base);
         var codec_arr = [8]u8{ 'A', 'U', 'D', 0, 0, 0, 0, 0 };
-        var clen: usize = 3;
-        if (ext.len > 1) {
-            const raw = ext[1..];
-            clen = @min(raw.len, 8);
-            for (0..clen) |i| codec_arr[i] = std.ascii.toUpper(raw[i]);
-        }
+        const clen = @min(badge.len, codec_arr.len);
+        @memcpy(codec_arr[0..clen], badge[0..clen]);
 
         var track = Track{
             .is_demo = false,

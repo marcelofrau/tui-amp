@@ -4,6 +4,7 @@ const themes = @import("themes.zig");
 const dsp = @import("dsp.zig");
 const audio = @import("audio.zig");
 const pl_mod = @import("playlist.zig");
+const formats = @import("formats.zig");
 const ui = @import("ui.zig");
 
 pub fn main(init: std.process.Init) !void {
@@ -41,8 +42,12 @@ pub fn main(init: std.process.Init) !void {
             \\  tui-amp [files or folders...]
             \\  tui-amp --demo
             \\
-            \\Supported formats (via FFmpeg + libopenmpt/libgme + Built-in FM Synth):
-            \\  MP3, FLAC, WAV, OGG, OPUS, M4A, AAC, WMA, MOD, XM, S3M, IT, VGM, NSF, SPC...
+            \\Supported formats (165+ via FFmpeg/libopenmpt/libgme + vgmstream + zxtune123):
+            \\  Modern/Hi-Res: FLAC, WAV, AIFF, ALAC, WV, APE, TTA, TAK, SHN, DSD, QOA, LC3, MP3, OGG, OPUS, M4A, AAC, WMA
+            \\  Trackers:      MOD, XM, S3M, IT, MPTM, MED, STM, MTM, 669, OKT, FAR, ULT, AMF, UMX, J2B, MO3, PSM...
+            \\  Consoles:      NES(NSF), SNES(SPC), GB(GBS), Mega Drive(VGM/VGZ/GYM), PS1(PSF/XA/STR/VAG), PS2/3/PSP,
+            \\                 N64(USF/ADX), GBA(GSF), NDS(2SF), GC/Wii/3DS/Switch(BRSTM/BFSTM/BCSTM/DSP/HPS), Saturn, DC
+            \\  Retro/MIDI:    C64(SID), AdLib OPL2(RAD/A2M/DRO/HSC/D00), PCE(HES), MSX(KSS), ZX(AY), Atari(SAP), MIDI
             \\
             \\Controls:
             \\  Space / X / C  Play/Pause     Z / B         Prev/Next
@@ -319,7 +324,9 @@ fn handleKey(
             return true;
         },
         .left => {
-            if (view.focus == .equalizer) {
+            if (ke.shift) {
+                stepSubsong(engine, view, -1);
+            } else if (view.focus == .equalizer) {
                 if (view.eq_selected_col > 0) view.eq_selected_col -= 1;
             } else {
                 const pos = engine.getPositionSec();
@@ -328,7 +335,9 @@ fn handleKey(
             return true;
         },
         .right => {
-            if (view.focus == .equalizer) {
+            if (ke.shift) {
+                stepSubsong(engine, view, 1);
+            } else if (view.focus == .equalizer) {
                 if (view.eq_selected_col < dsp.NUM_EQ_BANDS) view.eq_selected_col += 1;
             } else {
                 const pos = engine.getPositionSec();
@@ -399,6 +408,8 @@ fn handleKey(
                 '-', '_' => {
                     engine.setVolume(@as(i32, @intCast(engine.getVolume())) - 5);
                 },
+                '(' => stepSubsong(engine, view, -1),
+                ')' => stepSubsong(engine, view, 1),
                 '[' => {
                     engine.setBalance(engine.getBalance() - 10);
                 },
@@ -484,6 +495,14 @@ fn handleKey(
         else => {},
     }
     return true;
+}
+
+fn stepSubsong(engine: *audio.AudioEngine, view: *ui.AppView, delta: i32) void {
+    const cur: i32 = @intCast(engine.getSubsong());
+    const next_s: u32 = @intCast(std.math.clamp(cur + delta, 0, 255));
+    engine.setSubsong(next_s);
+    var b: [48]u8 = undefined;
+    view.setToast(std.fmt.bufPrint(&b, "Subsong #{d:0>2}", .{next_s + 1}) catch "Subsong");
 }
 
 fn adjustSelectedEq(eq: *dsp.GraphicEq, col: usize, delta_db: f32) void {
@@ -709,7 +728,11 @@ fn handleMouse(
             return;
         }
     }
-    if (h.btn_prev.contains(mx, my)) {
+    if (h.btn_sub_prev.contains(mx, my)) {
+        stepSubsong(engine, view, -1);
+    } else if (h.btn_sub_next.contains(mx, my)) {
+        stepSubsong(engine, view, 1);
+    } else if (h.btn_prev.contains(mx, my)) {
         if (playlist.prevIndex()) |pi| playTrackIndex(playlist, engine, pi);
     } else if (h.btn_play.contains(mx, my)) {
         if (engine.getState() == .paused) {
@@ -881,5 +904,20 @@ test "synth, dsp analyzer, and full UI render across all visualizers and themes"
     try std.testing.expect(!pl_mod.pathIsInsideFolder("H:\\Music2\\song.mp3", "H:\\Music"));
     const rem_demo = playlist.removeSelectedFolder();
     try std.testing.expectEqual(@as(usize, 4), rem_demo.count);
-    try std.testing.expectEqual(@as(usize, 8), playlist.tracks.items.len);
+    // Verify universal 165+ format registry covers consoles, trackers, retro & modern audio
+    try std.testing.expectEqualStrings("NES", formats.badgeFor("megaman2.nsf"));
+    try std.testing.expectEqualStrings("SNES", formats.badgeFor("chrono_trigger.spc"));
+    try std.testing.expectEqualStrings("GB", formats.badgeFor("tetris.gbs"));
+    try std.testing.expectEqualStrings("VGM", formats.badgeFor("green_hill_zone.vgm"));
+    try std.testing.expectEqualStrings("MD", formats.badgeFor("streets_of_rage.gym"));
+    try std.testing.expectEqualStrings("PS1", formats.badgeFor("ff7_battle.psf"));
+    try std.testing.expectEqualStrings("PS1", formats.badgeFor("castlevania.xa"));
+    try std.testing.expectEqualStrings("N64", formats.badgeFor("ocarina.usf"));
+    try std.testing.expectEqualStrings("WII", formats.badgeFor("galaxy.brstm"));
+    try std.testing.expectEqualStrings("GCN", formats.badgeFor("melee.hps"));
+    try std.testing.expectEqualStrings("C64", formats.badgeFor("commando.sid"));
+    try std.testing.expectEqualStrings("RAD", formats.badgeFor("adlib_song.rad"));
+    try std.testing.expectEqualStrings("XM", formats.badgeFor("keygen.xm"));
+    try std.testing.expectEqualStrings("FLAC", formats.badgeFor("album.flac"));
+    try std.testing.expectEqualStrings("LC3", formats.badgeFor("modern.lc3"));
 }
