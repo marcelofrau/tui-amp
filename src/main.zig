@@ -1,14 +1,26 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const term_mod = @import("term.zig");
 const themes = @import("themes.zig");
 const dsp = @import("dsp.zig");
 const audio = @import("audio.zig");
+const midi = @import("midi.zig");
 const pl_mod = @import("playlist.zig");
 const formats = @import("formats.zig");
 const config = @import("config.zig");
 const ui = @import("ui.zig");
 
 pub fn main(init: std.process.Init) !void {
+    if (comptime builtin.os.tag != .windows) {
+        // Ignore SIGPIPE so probing/failing over POSIX audio sinks (paplay/pw-cat/aplay) never terminates the app
+        const sa = std.posix.Sigaction{
+            .handler = .{ .handler = std.posix.SIG.IGN },
+            .mask = std.posix.sigemptyset(),
+            .flags = 0,
+        };
+        std.posix.sigaction(std.posix.SIG.PIPE, &sa, null);
+    }
+
     const gpa = init.gpa;
     const io = init.io;
 
@@ -37,13 +49,13 @@ pub fn main(init: std.process.Init) !void {
 
     if (show_cli_help) {
         const help_txt =
-            \\TUI-AMP v1.0 — Winamp + AdTracker II / RAD Terminal Music Player (Zig)
+            \\TUI-AMP v1.1.1 — Winamp + AdTracker II / RAD Terminal Music Player (Zig)
             \\
             \\Usage:
             \\  tui-amp [files or folders...]
             \\  tui-amp --demo
             \\
-            \\Supported formats (165+ via FFmpeg/libopenmpt/libgme + vgmstream + zxtune123):
+            \\Supported formats (165+ via Built-in MIDI/FM Synth + FFmpeg/openmpt/gme + vgmstream + zxtune123):
             \\  Modern/Hi-Res: FLAC, WAV, AIFF, ALAC, WV, APE, TTA, TAK, SHN, DSD, QOA, LC3, MP3, OGG, OPUS, M4A, AAC, WMA
             \\  Trackers:      MOD, XM, S3M, IT, MPTM, MED, STM, MTM, 669, OKT, FAR, ULT, AMF, UMX, J2B, MO3, PSM...
             \\  Consoles:      NES(NSF), SNES(SPC), GB(GBS), Mega Drive(VGM/VGZ/GYM), PS1(PSF/XA/STR/VAG), PS2/3/PSP,
@@ -386,7 +398,45 @@ fn handleKey(
         return true;
     }
 
-    // Modal: File Browser (Multi-Drive Windows Browser + Add/Remove Folder)
+    // Modal: Subfolder Recursive Add Confirmation (over File Browser)
+    if (view.pending_add_dir.active) {
+        switch (ke.code) {
+            .escape => {
+                view.pending_add_dir.clear();
+                browser.setStatus("Cancelled folder add.");
+            },
+            .enter => {
+                var pcopy: [std.fs.max_path_bytes]u8 = undefined;
+                const plen = view.pending_add_dir.path_len;
+                @memcpy(pcopy[0..plen], view.pending_add_dir.path_buf[0..plen]);
+                view.pending_add_dir.clear();
+                executeAddDirWithMode(browser, playlist, engine, view, pcopy[0..plen], true);
+            },
+            .char => {
+                const c = std.ascii.toLower(@truncate(ke.ch));
+                if (c == 'r' or c == 'y') {
+                    var pcopy: [std.fs.max_path_bytes]u8 = undefined;
+                    const plen = view.pending_add_dir.path_len;
+                    @memcpy(pcopy[0..plen], view.pending_add_dir.path_buf[0..plen]);
+                    view.pending_add_dir.clear();
+                    executeAddDirWithMode(browser, playlist, engine, view, pcopy[0..plen], true);
+                } else if (c == 'f' or c == 'n') {
+                    var pcopy: [std.fs.max_path_bytes]u8 = undefined;
+                    const plen = view.pending_add_dir.path_len;
+                    @memcpy(pcopy[0..plen], view.pending_add_dir.path_buf[0..plen]);
+                    view.pending_add_dir.clear();
+                    executeAddDirWithMode(browser, playlist, engine, view, pcopy[0..plen], false);
+                } else if (c == 'q') {
+                    view.pending_add_dir.clear();
+                    browser.setStatus("Cancelled folder add.");
+                }
+            },
+            else => {},
+        }
+        return true;
+    }
+
+    // Modal: File Browser (Multi-Drive Browser + Add/Remove Folder + Remove All)
     if (browser.open) {
         switch (ke.code) {
             .escape => browser.open = false,
@@ -406,13 +456,20 @@ fn handleKey(
             },
             .home => {
                 browser.showDrivesRoot() catch {};
-                browser.setStatus("Showing all mounted Windows drives");
+                browser.setStatus("Showing all mounted drives & roots");
             },
             .backspace => {
                 browser.goParent() catch {};
             },
             .delete => {
-                browserRemoveFolderAction(browser, playlist, engine, view);
+                if (ke.shift) {
+                    engine.stop();
+                    playlist.clear();
+                    browser.setStatus("Cleared all tracks from playlist.");
+                    view.setToast("Removed all tracks from playlist");
+                } else {
+                    browserRemoveFolderAction(browser, playlist, engine, view);
+                }
             },
             .enter => {
                 if (browser.enterSelected() catch null) |file_path| {
@@ -446,21 +503,35 @@ fn handleKey(
                     browserAddFolderAction(browser, playlist, engine, view);
                 } else if (c == 'r') {
                     browserRemoveFolderAction(browser, playlist, engine, view);
+                } else if (c == 'x') {
+                    engine.stop();
+                    playlist.clear();
+                    browser.setStatus("Cleared all tracks from playlist.");
+                    view.setToast("Removed all tracks from playlist");
                 } else if (c == ' ' or c == '+') {
                     if (browser.selectedEntryPath() catch null) |target_path| {
                         defer browser.gpa.free(target_path);
-                        const before = playlist.tracks.items.len;
-                        const added = playlist.addPath(target_path) catch 0;
-                        var msg: [80]u8 = undefined;
-                        if (added > 0) {
-                            const s = std.fmt.bufPrint(&msg, "Queued +{d} track(s) to playlist", .{added}) catch "Queued!";
-                            browser.setStatus(s);
-                            view.setToast(s);
-                            if (playlist.current_idx == null and before < playlist.tracks.items.len) {
-                                playTrackIndex(playlist, engine, before);
+                        if (pl_mod.isDirectory(playlist.io, target_path)) {
+                            const sub_n = pl_mod.countSubdirs(playlist.io, target_path);
+                            if (sub_n > 0) {
+                                view.pending_add_dir.set(target_path, sub_n);
+                            } else {
+                                executeAddDirWithMode(browser, playlist, engine, view, target_path, false);
                             }
                         } else {
-                            browser.setStatus("Already in playlist or no supported audio found.");
+                            const before = playlist.tracks.items.len;
+                            const added = playlist.addPath(target_path) catch 0;
+                            var msg: [80]u8 = undefined;
+                            if (added > 0) {
+                                const s = std.fmt.bufPrint(&msg, "Queued +{d} track(s) to playlist", .{added}) catch "Queued!";
+                                browser.setStatus(s);
+                                view.setToast(s);
+                                if (playlist.current_idx == null and before < playlist.tracks.items.len) {
+                                    playTrackIndex(playlist, engine, before);
+                                }
+                            } else {
+                                browser.setStatus("Already in playlist or no supported audio found.");
+                            }
                         }
                     }
                 } else if (c == 'j') {
@@ -489,7 +560,11 @@ fn handleKey(
             return true;
         },
         .delete => {
-            if (view.focus == .playlist) {
+            if (ke.shift) {
+                engine.stop();
+                playlist.clear();
+                view.setToast("Removed all tracks from playlist");
+            } else if (view.focus == .playlist) {
                 const was_cur = (playlist.current_idx != null and playlist.current_idx.? == playlist.selected_idx);
                 playlist.removeSelected();
                 if (was_cur) engine.stop();
@@ -715,6 +790,31 @@ fn adjustSelectedEq(eq: *dsp.GraphicEq, col: usize, delta_db: f32) void {
     }
 }
 
+fn executeAddDirWithMode(
+    browser: *pl_mod.FileBrowser,
+    playlist: *pl_mod.Playlist,
+    engine: *audio.AudioEngine,
+    view: *ui.AppView,
+    folder: []const u8,
+    recursive: bool,
+) void {
+    const before = playlist.tracks.items.len;
+    const added = playlist.addDir(folder, recursive) catch 0;
+    var msg: [128]u8 = undefined;
+    const mode_lbl: []const u8 = if (recursive) " (recursive)" else " (folder only)";
+    if (added > 0) {
+        const s = std.fmt.bufPrint(&msg, "+Added {d} track(s){s} from {s}", .{ added, mode_lbl, folder }) catch "+Added folder!";
+        browser.setStatus(s);
+        view.setToast(s);
+        if (playlist.current_idx == null and before < playlist.tracks.items.len) {
+            playTrackIndex(playlist, engine, before);
+        }
+    } else {
+        const s = std.fmt.bufPrint(&msg, "No new supported audio files{s} in {s}", .{ mode_lbl, folder }) catch "No new audio files found.";
+        browser.setStatus(s);
+    }
+}
+
 fn browserAddFolderAction(
     browser: *pl_mod.FileBrowser,
     playlist: *pl_mod.Playlist,
@@ -728,20 +828,12 @@ fn browserAddFolderAction(
     };
     defer browser.gpa.free(folder);
 
-    const before = playlist.tracks.items.len;
-    const added = playlist.addPath(folder) catch 0;
-    var msg: [96]u8 = undefined;
-    if (added > 0) {
-        const s = std.fmt.bufPrint(&msg, "+Added {d} track(s) from {s}", .{ added, folder }) catch "+Added folder!";
-        browser.setStatus(s);
-        view.setToast(s);
-        if (playlist.current_idx == null and before < playlist.tracks.items.len) {
-            playTrackIndex(playlist, engine, before);
-        }
-    } else {
-        const s = std.fmt.bufPrint(&msg, "No new supported audio files in {s}", .{folder}) catch "No new audio files found.";
-        browser.setStatus(s);
+    const sub_n = pl_mod.countSubdirs(playlist.io, folder);
+    if (sub_n > 0) {
+        view.pending_add_dir.set(folder, sub_n);
+        return;
     }
+    executeAddDirWithMode(browser, playlist, engine, view, folder, false);
 }
 
 fn browserRemoveFolderAction(
@@ -901,6 +993,28 @@ fn handleMouse(
         return;
     }
 
+    if (view.pending_add_dir.active) {
+        if (me.kind == .left_down or me.kind == .double_click) {
+            if (h.confirm_btn_recursive.contains(mx, my)) {
+                var pcopy: [std.fs.max_path_bytes]u8 = undefined;
+                const plen = view.pending_add_dir.path_len;
+                @memcpy(pcopy[0..plen], view.pending_add_dir.path_buf[0..plen]);
+                view.pending_add_dir.clear();
+                executeAddDirWithMode(browser, playlist, engine, view, pcopy[0..plen], true);
+            } else if (h.confirm_btn_flat.contains(mx, my)) {
+                var pcopy: [std.fs.max_path_bytes]u8 = undefined;
+                const plen = view.pending_add_dir.path_len;
+                @memcpy(pcopy[0..plen], view.pending_add_dir.path_buf[0..plen]);
+                view.pending_add_dir.clear();
+                executeAddDirWithMode(browser, playlist, engine, view, pcopy[0..plen], false);
+            } else if (h.confirm_btn_cancel.contains(mx, my)) {
+                view.pending_add_dir.clear();
+                browser.setStatus("Cancelled folder add.");
+            }
+        }
+        return;
+    }
+
     if (browser.open) {
         if (me.kind == .wheel_up and browser.selected > 0) browser.selected -= 1;
         if (me.kind == .wheel_down and browser.selected + 1 < browser.entries.items.len) browser.selected += 1;
@@ -910,13 +1024,19 @@ fn handleMouse(
                 return;
             } else if (h.br_btn_drives.contains(mx, my)) {
                 browser.showDrivesRoot() catch {};
-                browser.setStatus("Showing all mounted Windows drives");
+                browser.setStatus("Showing all mounted drives & roots");
                 return;
             } else if (h.br_btn_add_dir.contains(mx, my)) {
                 browserAddFolderAction(browser, playlist, engine, view);
                 return;
             } else if (h.br_btn_rem_dir.contains(mx, my)) {
                 browserRemoveFolderAction(browser, playlist, engine, view);
+                return;
+            } else if (h.br_btn_clr_all.contains(mx, my)) {
+                engine.stop();
+                playlist.clear();
+                browser.setStatus("Cleared all tracks from playlist.");
+                view.setToast("Removed all tracks from playlist");
                 return;
             }
         }
@@ -1186,9 +1306,13 @@ test "synth, dsp analyzer, and full UI render across all visualizers and themes"
     view.show_help = true;
     ui.render(&term, &view, engine, &eq, &analyzer, &playlist, &browser, &settings, "config.ini");
     view.show_help = false;
-    // Render Drives view in File Browser modal
+    // Render Drives view & Recursive-Add Subfolder Confirmation modal
     browser.open = true;
     ui.render(&term, &view, engine, &eq, &analyzer, &playlist, &browser, &settings, "config.ini");
+    view.pending_add_dir.set("H:\\Music\\Retro", 3);
+    ui.render(&term, &view, engine, &eq, &analyzer, &playlist, &browser, &settings, "config.ini");
+    view.pending_add_dir.clear();
+    browser.open = false;
 
     // Verify Settings + M3U8 Playlist persistence round-trip
     var test_store = try config.ConfigStore.initInDir(gpa, io, ".zig-cache/test-config");
@@ -1237,4 +1361,10 @@ test "synth, dsp analyzer, and full UI render across all visualizers and themes"
     try std.testing.expectEqualStrings("XM", formats.badgeFor("keygen.xm"));
     try std.testing.expectEqualStrings("FLAC", formats.badgeFor("album.flac"));
     try std.testing.expectEqualStrings("LC3", formats.badgeFor("modern.lc3"));
+    try std.testing.expectEqualStrings("MIDI", formats.badgeFor("doom_e1m1.mid"));
+    try std.testing.expectEqualStrings("MIDI", formats.badgeFor("canyon.rmi"));
+}
+
+comptime {
+    _ = midi;
 }

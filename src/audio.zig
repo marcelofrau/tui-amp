@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const dsp = @import("dsp.zig");
 const synth = @import("synth.zig");
+const midi = @import("midi.zig");
 const formats = @import("formats.zig");
 const term_mod = @import("term.zig");
 
@@ -154,10 +155,12 @@ pub const AudioEngine = struct {
     current_path_len: usize = 0,
     current_demo_idx: usize = 0,
     current_is_demo: bool = false,
+    current_is_midi: bool = false,
     current_subsong: u32 = 0,
     samples_played_from_start: u64 = 0,
     seek_base_samples: u64 = 0,
     fm: synth.FmSynth = synth.FmSynth.init(0),
+    midi_player: ?midi.MidiPlayer = null,
     decoder_child: ?std.process.Child = null,
     decoder_backend: DecoderBackend = .ffmpeg_raw,
 
@@ -176,6 +179,10 @@ pub const AudioEngine = struct {
     hwo: if (is_windows) win_audio.HWAVEOUT else void = if (is_windows) null else {},
     event_handle: if (is_windows) win_audio.HANDLE else void = if (is_windows) null else {},
     posix_sink: ?std.process.Child = null,
+    posix_sink_idx: usize = 0,
+    posix_sink_good_writes: u32 = 0,
+    posix_sink_exhausted: bool = false,
+    posix_last_write_ok: bool = false,
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io, eq: *dsp.GraphicEq, analyzer: *dsp.Analyzer) !*AudioEngine {
         const self = try gpa.create(AudioEngine);
@@ -381,6 +388,11 @@ pub const AudioEngine = struct {
             child.kill(self.io);
             self.decoder_child = null;
         }
+        if (self.midi_player) |*mp| {
+            mp.deinit();
+            self.midi_player = null;
+        }
+        self.current_is_midi = false;
     }
 
     fn readPipeExact(self: *AudioEngine, dst: []u8) usize {
@@ -656,8 +668,22 @@ pub const AudioEngine = struct {
                 return false;
             },
             .midi => {
+                // Native pure-Zig General MIDI OPL2/FM synthesizer (zero external dependencies!)
+                self.killDecoder();
+                if (midi.MidiPlayer.loadFile(self.gpa, self.io, path)) |mp_init| {
+                    var mp = mp_init;
+                    if (start_sec > 0.0) mp.seekSeconds(start_sec);
+                    self.midi_player = mp;
+                    self.current_is_midi = true;
+                    self.is_demo_active.store(true, .release);
+                    self.setBackendLabel("MIDI-FM");
+                    return true;
+                } else |_| {}
+                // Fallback to external decoders if file is a non-standard MIDI variant
                 if (self.trySpawnTimidity(path, start_sec)) return true;
-                return self.spawnFfmpeg(path, start_sec, subsong, cat);
+                if (self.spawnFfmpeg(path, start_sec, subsong, cat)) return true;
+                self.setErrorMsg("Failed to parse MIDI file (unsupported or corrupted SMF)");
+                return false;
             },
             else => {
                 return self.spawnFfmpeg(path, start_sec, subsong, cat);
@@ -765,13 +791,11 @@ pub const AudioEngine = struct {
         }
     }
 
-    fn openPosixSink(self: *AudioEngine) bool {
-        if (comptime is_windows) return false;
-        self.closePosixSink();
-
+    fn posixSinkCandidates() []const []const []const u8 {
+        // Order matters: on Linux/WSL, `paplay` works on PulseAudio, WSLg PulseAudio, AND PipeWire (via pipewire-pulse)!
         const linux_sinks = [_][]const []const u8{
+            &.{ "paplay", "--raw", "--format=s16le", "--rate=44100", "--channels=2", "--latency-msec=40", "--client-name=tui-amp" },
             &.{ "pw-cat", "--playback", "--raw", "--format", "s16", "--rate", "44100", "--channels", "2", "-" },
-            &.{ "paplay", "--raw", "--format=s16le", "--rate=44100", "--channels=2", "--latency-msec=40" },
             &.{ "aplay", "-q", "-f", "S16_LE", "-r", "44100", "-c", "2", "-" },
             &.{ "ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-f", "s16le", "-ar", "44100", "-ac", "2", "-i", "pipe:0" },
         };
@@ -779,18 +803,75 @@ pub const AudioEngine = struct {
             &.{ "ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-f", "s16le", "-ar", "44100", "-ac", "2", "-i", "pipe:0" },
             &.{ "play", "-q", "-t", "raw", "-r", "44100", "-e", "signed-integer", "-b", "16", "-c", "2", "-" },
         };
+        return if (builtin.os.tag == .macos) macos_sinks[0..] else linux_sinks[0..];
+    }
 
-        const candidates = if (builtin.os.tag == .macos) macos_sinks[0..] else linux_sinks[0..];
-        for (candidates) |argv| {
+    fn openPosixSink(self: *AudioEngine) bool {
+        if (comptime is_windows) return false;
+        self.closePosixSink();
+
+        const candidates = posixSinkCandidates();
+        if (self.posix_sink_idx >= candidates.len) {
+            self.posix_sink_exhausted = true;
+            return false;
+        }
+
+        var i = self.posix_sink_idx;
+        while (i < candidates.len) : (i += 1) {
             if (std.process.spawn(self.io, .{
-                .argv = argv,
+                .argv = candidates[i],
                 .stdin = .pipe,
                 .stdout = .ignore,
                 .stderr = .ignore,
             })) |child| {
                 self.posix_sink = child;
+                self.posix_sink_idx = i;
+                self.posix_sink_good_writes = 0;
+                self.posix_sink_exhausted = false;
                 return true;
             } else |_| {}
+        }
+        self.posix_sink_idx = candidates.len;
+        self.posix_sink_exhausted = true;
+        return false;
+    }
+
+    fn writePosixBuffer(self: *AudioEngine, dst: []const u8) bool {
+        if (comptime is_windows) return false;
+        const candidates = posixSinkCandidates();
+
+        var attempts: usize = 0;
+        while (attempts <= candidates.len) : (attempts += 1) {
+            if (self.posix_sink == null) {
+                if (self.posix_sink_exhausted) return false;
+                if (!self.openPosixSink()) {
+                    self.setErrorMsg("No audio output sink found (install pulseaudio-utils/paplay, pipewire, or alsa-utils)");
+                    return false;
+                }
+            }
+
+            if (self.posix_sink) |*sink| {
+                if (sink.stdin) |stdin_f| {
+                    if (stdin_f.writeStreamingAll(self.io, dst)) |_| {
+                        self.posix_sink_good_writes +|= 1;
+                        return true;
+                    } else |_| {
+                        // Pipe broke: if this sink died on startup (<8 writes), advance permanently to next candidate!
+                        self.closePosixSink();
+                        if (self.posix_sink_good_writes < 8) {
+                            self.posix_sink_idx += 1;
+                            if (self.posix_sink_idx >= candidates.len) {
+                                self.posix_sink_exhausted = true;
+                                self.setErrorMsg("Audio output daemon unavailable (check PulseAudio/WSLg/PipeWire/ALSA)");
+                                return false;
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+            self.closePosixSink();
+            self.posix_sink_idx += 1;
         }
         return false;
     }
@@ -860,6 +941,10 @@ pub const AudioEngine = struct {
             .play_demo => {
                 self.killDecoder();
                 self.resetAudioOutput();
+                if (self.posix_sink_exhausted) {
+                    self.posix_sink_idx = 0;
+                    self.posix_sink_exhausted = false;
+                }
                 self.current_is_demo = true;
                 self.current_demo_idx = demo_idx;
                 self.current_subsong = 0;
@@ -872,6 +957,10 @@ pub const AudioEngine = struct {
             },
             .play_file => {
                 self.resetAudioOutput();
+                if (self.posix_sink_exhausted) {
+                    self.posix_sink_idx = 0;
+                    self.posix_sink_exhausted = false;
+                }
                 self.current_is_demo = false;
                 self.current_subsong = subsong;
                 self.is_demo_active.store(false, .release);
@@ -890,6 +979,9 @@ pub const AudioEngine = struct {
                 if (self.current_is_demo) {
                     self.fm.seekSeconds(seek_sec);
                     self.position_ms.store(@intFromFloat(self.fm.currentSeconds() * 1000.0), .release);
+                } else if (self.current_is_midi and self.midi_player != null) {
+                    self.midi_player.?.seekSeconds(seek_sec);
+                    self.position_ms.store(@intFromFloat(self.midi_player.?.currentSeconds() * 1000.0), .release);
                 } else if (self.current_path_len > 0) {
                     _ = self.spawnBestDecoder(self.current_path_buf[0..self.current_path_len], seek_sec, self.current_subsong);
                     self.position_ms.store(@intFromFloat(seek_sec * 1000.0), .release);
@@ -923,6 +1015,14 @@ pub const AudioEngine = struct {
             self.synth_snapshot = self.fm.snapshot;
             self.mutex.unlock(self.io);
             self.position_ms.store(@intFromFloat(self.fm.currentSeconds() * 1000.0), .release);
+        } else if (self.current_is_midi and self.midi_player != null) {
+            const mp = &self.midi_player.?;
+            const ok = mp.renderStereo(&left_f, &right_f);
+            if (!ok) eof = true;
+            self.mutex.lockUncancelable(self.io);
+            self.synth_snapshot = mp.snapshot;
+            self.mutex.unlock(self.io);
+            self.position_ms.store(@intFromFloat(mp.currentSeconds() * 1000.0), .release);
         } else if (self.decoder_backend == .wav_stream) {
             const frames_read = self.readWavResampled(&left_f, &right_f);
             if (frames_read == 0) {
@@ -1006,31 +1106,38 @@ pub const AudioEngine = struct {
                 _ = win_audio.waveOutWrite(self.hwo, &self.headers[buf_idx], @sizeOf(win_audio.WAVEHDR));
             }
         } else {
-            if (self.posix_sink == null) {
-                _ = self.openPosixSink();
-            }
-            if (self.posix_sink) |*sink| {
-                if (sink.stdin) |stdin_f| {
-                    stdin_f.writeStreamingAll(self.io, dst) catch {
-                        self.closePosixSink();
-                    };
-                }
-            }
+            self.posix_last_write_ok = self.writePosixBuffer(dst);
         }
 
         return !eof;
     }
 
     fn audioThreadMain(self: *AudioEngine) void {
-        const has_device = self.openAudioOutput();
+        const has_device = if (comptime is_windows) self.openAudioOutput() else true;
         defer self.closeAudioOutput();
         defer self.killDecoder();
 
+        var posix_pace_active = false;
+        var posix_pace_origin = std.Io.Timestamp.now(self.io, .awake);
+        var posix_pace_frames: u64 = 0;
+
         while (self.running.load(.acquire)) {
+            const had_cmd = blk: {
+                self.mutex.lockUncancelable(self.io);
+                const c = self.cmd_tag != .none;
+                self.mutex.unlock(self.io);
+                break :blk c;
+            };
             if (!self.processCommand()) break;
+            if (had_cmd) {
+                posix_pace_active = false;
+                posix_pace_frames = 0;
+            }
 
             const st: PlayState = @enumFromInt(self.play_state.load(.acquire));
             if (st != .playing) {
+                posix_pace_active = false;
+                posix_pace_frames = 0;
                 if (comptime is_windows) {
                     if (self.event_handle) |ev| {
                         _ = win_audio.WaitForSingleObject(ev, 20);
@@ -1073,15 +1180,36 @@ pub const AudioEngine = struct {
                     }
                 }
             } else {
-                // POSIX (Linux PipeWire/PulseAudio/ALSA & macOS CoreAudio via ffplay/SoX)
-                const had_sink = (self.posix_sink != null);
+                // POSIX (Linux PulseAudio/WSLg/PipeWire/ALSA & macOS CoreAudio via ffplay/SoX)
+                if (!posix_pace_active) {
+                    posix_pace_active = true;
+                    posix_pace_origin = std.Io.Timestamp.now(self.io, .awake);
+                    posix_pace_frames = 0;
+                }
+
                 if (!self.fillAndSubmitBuffer(0)) {
                     self.play_state.store(@intFromEnum(PlayState.stopped), .release);
                     self.track_ended.store(true, .release);
+                    posix_pace_active = false;
+                    continue;
                 }
-                // Pace headless fallback if no audio daemon is installed
-                if (!had_sink and self.posix_sink == null) {
-                    term_mod.sleepMs(23);
+
+                posix_pace_frames += FRAMES_PER_BUF;
+
+                // Enforce real-time wall-clock pacing so the playback timer can NEVER race faster than 1.0x
+                // Allow ~110ms pre-buffer lead when an audio sink is active (prevents underruns), 0ms when headless.
+                const audio_ns: i96 = @intCast((posix_pace_frames * 1_000_000_000) / 44100);
+                const lead_ns: i96 = if (self.posix_last_write_ok) 110_000_000 else 0;
+                const now_ts = std.Io.Timestamp.now(self.io, .awake);
+                const elapsed_ns = posix_pace_origin.durationTo(now_ts).nanoseconds;
+                if (audio_ns > elapsed_ns + lead_ns) {
+                    const sleep_ns = audio_ns - elapsed_ns - lead_ns;
+                    const sleep_ms: u32 = @intCast(@min(@divTrunc(sleep_ns, 1_000_000), 50));
+                    if (sleep_ms > 0) term_mod.sleepMs(sleep_ms);
+                } else if (elapsed_ns > audio_ns + 500_000_000) {
+                    // Re-anchor clock if system slept / stalled
+                    posix_pace_origin = now_ts;
+                    posix_pace_frames = 0;
                 }
             }
         }
@@ -1101,6 +1229,18 @@ pub fn probeMetadata(gpa: std.mem.Allocator, io: std.Io, path: []const u8) Track
         .console_gme, .console_stream, .console_emu, .tracker, .retro_adlib, .retro_c64, .midi => true,
         else => false,
     } else false;
+
+    // Native pure-Zig MIDI metadata probe (instant, no external tools needed!)
+    if (fmt_info != null and fmt_info.?.category == .midi) {
+        const m = midi.probeMidiInfo(gpa, io, path);
+        if (m.duration_sec > 0.0) {
+            meta.duration_sec = m.duration_sec;
+            meta.title = m.title;
+            meta.sample_rate = 44100;
+            meta.bitrate_kbps = 1411;
+            return meta;
+        }
+    }
 
     const argv = [_][]const u8{
         "ffprobe",

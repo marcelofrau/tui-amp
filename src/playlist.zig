@@ -250,7 +250,7 @@ pub const Playlist = struct {
         if (std.Io.Dir.cwd().openDir(self.io, path_str, .{ .iterate = true })) |dir_val| {
             var dir = dir_val;
             defer dir.close(self.io);
-            added += try self.scanDirRecursive(path_str, 0);
+            added += try self.scanDir(path_str, 0, 4);
             return added;
         } else |_| {}
 
@@ -265,8 +265,12 @@ pub const Playlist = struct {
         return added;
     }
 
-    fn scanDirRecursive(self: *Playlist, dir_path: []const u8, depth: usize) !usize {
-        if (depth > 4) return 0;
+    pub fn addDir(self: *Playlist, dir_path: []const u8, recursive: bool) !usize {
+        return self.scanDir(dir_path, 0, if (recursive) 4 else 0);
+    }
+
+    fn scanDir(self: *Playlist, dir_path: []const u8, depth: usize, max_depth: usize) !usize {
+        if (depth > max_depth) return 0;
         var dir = std.Io.Dir.cwd().openDir(self.io, dir_path, .{ .iterate = true }) catch return 0;
         defer dir.close(self.io);
 
@@ -289,7 +293,9 @@ pub const Playlist = struct {
                     }
                 },
                 .directory => {
-                    try sub_dirs.append(self.gpa, try self.gpa.dupe(u8, entry.name));
+                    if (depth < max_depth) {
+                        try sub_dirs.append(self.gpa, try self.gpa.dupe(u8, entry.name));
+                    }
                 },
                 else => {},
             }
@@ -306,10 +312,12 @@ pub const Playlist = struct {
                 count += 1;
             }
         }
-        for (sub_dirs.items) |sub| {
-            const full = try std.fs.path.join(self.gpa, &.{ dir_path, sub });
-            defer self.gpa.free(full);
-            count += try self.scanDirRecursive(full, depth + 1);
+        if (depth < max_depth) {
+            for (sub_dirs.items) |sub| {
+                const full = try std.fs.path.join(self.gpa, &.{ dir_path, sub });
+                defer self.gpa.free(full);
+                count += try self.scanDir(full, depth + 1, max_depth);
+            }
         }
         return count;
     }
@@ -730,6 +738,26 @@ pub const FileBrowser = struct {
         };
     }
 };
+
+pub fn isDirectory(io: std.Io, path_str: []const u8) bool {
+    if (std.Io.Dir.cwd().openDir(io, path_str, .{})) |dir_val| {
+        var dir = dir_val;
+        dir.close(io);
+        return true;
+    } else |_| return false;
+}
+
+pub fn countSubdirs(io: std.Io, dir_path: []const u8) usize {
+    var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return 0;
+    defer dir.close(io);
+    var count: usize = 0;
+    var it = dir.iterate();
+    while (it.next(io) catch null) |entry| {
+        if (entry.name.len == 0 or entry.name[0] == '.') continue;
+        if (entry.kind == .directory) count += 1;
+    }
+    return count;
+}
 
 fn lessStr(_: void, a: []u8, b: []u8) bool {
     return std.ascii.lessThanIgnoreCase(a, b);

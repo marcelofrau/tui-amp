@@ -49,12 +49,12 @@ Designed for modern terminals with **Nerd Fonts**, **Powerline** glyphs, 24-bit 
 - **True Winamp Session Resume**: automatically saves your theme, visualizer, volume, balance, 10-band EQ curve/preset, shuffle/repeat, last browsed folder, last track & playback position (`%APPDATA%\tui-amp\config.ini`), and playlist (`%APPDATA%\tui-amp\playlist.m3u8`). Launch `tui-amp.exe` with no arguments to pick up right where you left off!
 - **Interactive Preferences Window (`Ctrl+P` / `F4` / `G` / ` CFG`)**: live-edit 15 settings (auto-resume, remember position/playlist, seek step, marquee speed, VU peak-hold, 30/60/120 FPS cap, theme, visualizer, EQ, panels) with instant save & reset defaults.
 
-### Multi-Drive Windows File Browser & Winamp Playlist
-- **Full Windows Multi-Drive Support**: detects every mounted drive (`C:\`, `D:\`, `H:\`, network shares, removable drives) with volume labels and drive types via `GetLogicalDrives` / `GetVolumeInformationW`
-- **Winamp-style Folder Management**: recursively **Add Folder (`A`)** without duplicates, **Remove Folder (`R` in browser / `Shift+D` or `-DIR` in playlist)**, queue items with `Space`, and manage tracks with `+ADD`, `-REM`, `-DIR`, `CLR`, and `+12 DEMO`
+### Multi-Drive File Browser & Winamp Playlist
+- **Full Multi-Drive / Mount Support**: detects every mounted Windows drive (`C:\`, `D:\`, `H:\`, network shares, removable drives) via `GetLogicalDrives` / `GetVolumeInformationW`, and Linux/macOS roots & volumes (`/`, `/mnt`, `/media`, `/Volumes`)
+- **Winamp-style Folder Management**: **Add Folder (`A`)** automatically detects subfolders and prompts whether to add **Recursively** or **This Folder Only**; **Remove Folder (`R` in browser / `Shift+D` or `-DIR` in playlist)**; **Remove All (`REM ALL` button, `Shift+Del`, `Shift+C`, or `X` in browser)**; queue items with `Space`; and manage tracks with `+ADD`, `-REM`, `-DIR`, `REM ALL`, and `+12 DEMO`
 
-### Universal 165+ Format Support (Modern, Vintage, Trackers & Console VGM)
-TUI-AMP automatically routes each file to the best available decoder (**FFmpeg** with `libopenmpt`/`libgme`, **vgmstream-cli**, **zxtune123**, **sidplayfp**, **timidity**) and displays platform badges (`NES`, `SNES`, `GB`, `MD`, `PS1`, `N64`, `WII`, `GCN`, `C64`, `RAD`, `XM`, `FLAC`, `OPUS`...) plus **multi-subsong switching** (`(` / `)` or `Shift+←/→`) for ROM rips and multi-stream banks:
+### Universal 165+ Format Support (Modern, Vintage, MIDI, Trackers & Console VGM)
+TUI-AMP includes a **built-in 48-voice General MIDI FM/OPL2 synthesizer** (zero SoundFonts or `timidity` required!) and automatically routes external files to the best available decoder (**FFmpeg** with `libopenmpt`/`libgme`, **vgmstream-cli**, **zxtune123**, **sidplayfp**), displaying platform badges (`MIDI`, `NES`, `SNES`, `GB`, `MD`, `PS1`, `N64`, `WII`, `GCN`, `C64`, `RAD`, `XM`, `FLAC`, `OPUS`...) plus **multi-subsong switching** (`(` / `)` or `Shift+←/→`) for ROM rips and multi-stream banks:
 
 | Category | Formats & Platforms | Decoder Engine |
 |---|---|---|
@@ -64,7 +64,8 @@ TUI-AMP automatically routes each file to the best available decoder (**FFmpeg**
 | **Classic Trackers (45+)** | `MOD`, `XM`, `S3M`, `IT`, `MPTM`, `MED/MMD0-3`, `STM`, `MTM`, `669`, `OKT`, `FAR`, `ULT`, `AMF`, `AMS`, `DSM`, `GDM`, `UMX`, `PTM`, `PSM`, `J2B`, `DBM`, `DIGI`, `DTM`, `DM`, `MDL`, `MO3`, `MT2`, `PLM`, `SFX`, `STK`, `WOW`, `IMF` | `FFmpeg (libopenmpt)` |
 | **8-bit / 16-bit Consoles** | **NES** (`.nsf/.nsfe`), **SNES** (`.spc`), **Game Boy** (`.gbs`), **Mega Drive / Genesis / SMS** (`.vgm/.vgz/.gym`), **PC Engine** (`.hes`), **MSX** (`.kss`), **ZX Spectrum** (`.ay`), **Atari 8-bit** (`.sap`) | `FFmpeg (libgme)` |
 | **32-bit / 64-bit / Modern Consoles** | **PS1** (`.xa/.str/.vag/.vb/.spu`), **PS2/PS3/PSP/Vita** (`.svag/.ads/.ss2/.vpk/.msf/.xvag/.at3/.at9`), **GameCube/Wii/Wii U/3DS/Switch** (`.brstm/.bfstm/.bcstm/.bwstm/.bwav/.dsp/.hps/.ast/.rsd/.idsp/.mca`), **Dreamcast/CRI** (`.adx/.ahx/.aix/.dcstr`), **Xbox** (`.xwb/.xwma`), **Wwise/FMOD** (`.wem/.fsb/.bank`) | `vgmstream-cli` / `FFmpeg` |
-| **Emulated CPU Console Rips & Retro** | **PS1** (`.psf/.minipsf`), **PS2** (`.psf2`), **N64** (`.usf/.miniusf`), **GBA** (`.gsf`), **NDS** (`.2sf`), **Saturn** (`.ssf`), **Dreamcast** (`.minidsf`), **C64** (`.sid`), **AdLib OPL2** (`.rad/.a2m/.dro/.hsc/.d00/.cmf/.rol`), **Amiga/ST/ZX** (`.hvl/.tfmx/.ym/.sndh/.pt3/.vtx`), **MIDI** (`.mid/.midi`) | `zxtune123` / `sidplayfp` / `timidity` |
+| **Native Built-in MIDI (Zero Deps)** | **Standard MIDI Files** (`.mid`, `.midi`, `.kar`) & **RIFF MIDI** (`.rmi`) — 48-voice polyphonic GM FM/OPL2 synth + Channel 10 Drum Kit + live AdTracker notes | **Built-in (`MIDI-FM`)** |
+| **Emulated CPU Console Rips & Retro** | **PS1** (`.psf/.minipsf`), **PS2** (`.psf2`), **N64** (`.usf/.miniusf`), **GBA** (`.gsf`), **NDS** (`.2sf`), **Saturn** (`.ssf`), **Dreamcast** (`.minidsf`), **C64** (`.sid`), **AdLib OPL2** (`.rad/.a2m/.dro/.hsc/.d00/.cmf/.rol`), **Amiga/ST/ZX** (`.hvl/.tfmx/.ym/.sndh/.pt3/.vtx`) | `zxtune123` / `sidplayfp` |
 
 ### 6 Curated Retro Themes (`T`)
 | # | Theme | Aesthetic |
@@ -99,7 +100,7 @@ Launch `tui-amp` with zero arguments (or press `D`) to play **12 original multi-
 
 - **Platforms**: **Windows 10/11**, **Linux** (`x86_64` & `aarch64`), and **macOS** (Intel & Apple Silicon)
   - **Windows**: Native `winmm` (`waveOut`) low-latency audio + `kernel32` Console API (mouse + keyboard + multi-drive browser)
-  - **Linux**: Native VT100 + SGR 1006 mouse + `PipeWire` (`pw-cat`) / `PulseAudio` (`paplay`) / `ALSA` (`aplay`) / `ffplay`
+  - **Linux & WSL**: Native VT100 + SGR 1006 mouse + automatic failover across `PulseAudio / WSLg` (`paplay`) → `PipeWire` (`pw-cat`) → `ALSA` (`aplay`) → `ffplay` with real-time clock pacing
   - **macOS**: Native VT100 + SGR 1006 mouse + `CoreAudio` via `ffplay` (`brew install ffmpeg`) or `SoX` (`play`)
 - **Terminal**: Any TrueColor VT terminal with a **Nerd Font** (Windows Terminal, WezTerm, Alacritty, Kitty, Ghostty, iTerm2, GNOME Terminal, Konsole)
 - **Build**: [Zig 0.17.0+](https://ziglang.org/download/)
@@ -157,8 +158,8 @@ zig build test
 | `E` / `P` | Toggle 10-Band EQ / Cycle EQ Presets |
 | `Tab` | Switch Focus between Playlist & 10-Band EQ Faders |
 | `R` / `F` | Cycle Repeat (`OFF` / `ALL` / `ONE`) / Toggle Shuffle |
-| `O` / `L` | Open Multi-Drive File Browser (`G`: Drives, `A`: +Add Dir, `R`: -Rem Dir, `Space`: Queue) |
-| `Del` / `Shift+D` / `Shift+C` | Remove Track / Remove Entire Folder (`-DIR`) / Clear Playlist |
+| `O` / `L` | Open Multi-Drive File Browser (`G`: Drives, `A`: +Add Dir w/ Subfolder Prompt, `R`: -Rem Dir, `X`: Rem All, `Space`: Queue) |
+| `Del` / `Shift+D` / `Shift+Del` | Remove Track / Remove Entire Folder (`-DIR`) / Remove All (`REM ALL` / `Shift+C`) |
 | `D` | Load 12 Built-in FM/OPL2/Chiptune Demo Tracks |
 | `Ctrl+P` / `F4` / `G` | Open **Preferences & Settings** (auto-resume, playlist, seek, FPS, marquee, EQ) |
 | `I` / `F2` | Open **About TUI-AMP** window |
@@ -186,7 +187,8 @@ tui-amp/
     ├── themes.zig      # 6 retro TrueColor palettes & continuous VU gradients
     ├── dsp.zig         # 10-band stereo biquad EQ, Radix-2 FFT, VU/Peak-Hold, Phase & Tracker analyzer
     ├── synth.zig       # Pure-Zig 8-channel OPL2 / RAD / FT2 FM synthesizer (12 tracks)
-    ├── audio.zig       # Cross-platform audio (WinMM / PipeWire / Pulse / ALSA / macOS) + Multi-backend decoders
+    ├── midi.zig        # Pure-Zig SMF/RIFF MIDI parser & 48-voice GM FM/OPL2 synthesizer
+    ├── audio.zig       # Cross-platform audio (WinMM / PulseAudio / WSLg / PipeWire / ALSA / macOS) + Decoders
     ├── config.zig      # Persistent Winamp-style config.ini & playlist.m3u8 (%APPDATA% / XDG / macOS App Support)
     ├── formats.zig     # Universal 165+ format registry & platform badges (Modern/Trackers/Consoles)
     ├── playlist.zig    # Playlist manager, recursive folder scanner, multi-drive / mount browser

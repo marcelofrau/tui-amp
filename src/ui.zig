@@ -88,7 +88,11 @@ pub const HitMap = struct {
     br_btn_drives: Rect = .{},
     br_btn_add_dir: Rect = .{},
     br_btn_rem_dir: Rect = .{},
+    br_btn_clr_all: Rect = .{},
     br_btn_close: Rect = .{},
+    confirm_btn_recursive: Rect = .{},
+    confirm_btn_flat: Rect = .{},
+    confirm_btn_cancel: Rect = .{},
     cfg_list: Rect = .{},
     cfg_btn_save: Rect = .{},
     cfg_btn_reset: Rect = .{},
@@ -96,6 +100,31 @@ pub const HitMap = struct {
 };
 
 pub const SETTINGS_COUNT: usize = 15;
+
+pub const PendingAddDir = struct {
+    active: bool = false,
+    path_buf: [std.fs.max_path_bytes]u8 = @splat(0),
+    path_len: usize = 0,
+    subdir_count: usize = 0,
+
+    pub fn set(self: *PendingAddDir, path: []const u8, subdirs: usize) void {
+        const n = @min(path.len, self.path_buf.len);
+        @memcpy(self.path_buf[0..n], path[0..n]);
+        self.path_len = n;
+        self.subdir_count = subdirs;
+        self.active = true;
+    }
+
+    pub fn clear(self: *PendingAddDir) void {
+        self.active = false;
+        self.path_len = 0;
+        self.subdir_count = 0;
+    }
+
+    pub fn slice(self: *const PendingAddDir) []const u8 {
+        return self.path_buf[0..self.path_len];
+    }
+};
 
 pub const AppView = struct {
     theme_idx: usize = 0,
@@ -107,6 +136,7 @@ pub const AppView = struct {
     show_help: bool = false,
     show_about: bool = false,
     show_settings: bool = false,
+    pending_add_dir: PendingAddDir = .{},
     settings_selected: usize = 0,
     settings_scroll: usize = 0,
     eq_selected_col: usize = 0, // 0 = preamp, 1..10 = bands 0..9
@@ -202,6 +232,9 @@ pub fn render(
     // Modals rendered on top
     if (browser.open) {
         drawBrowserModal(term, view, browser, th, w, h);
+        if (view.pending_add_dir.active) {
+            drawRecursivePromptModal(term, view, th, w, h);
+        }
     } else if (view.show_settings) {
         drawSettingsModal(term, view, settings, eq, config_path, th, w, h);
     } else if (view.show_about) {
@@ -1102,57 +1135,56 @@ fn drawPlaylistPanel(
 
     if (playlist.tracks.items.len == 0) {
         _ = term.putStr(list_x + 2, list_y + 1, list_w - 4, "Playlist is empty. Press [O] to add music or [D] for FM Demo!", th.text_muted, th.lcd_bg, false);
-        return;
-    }
+    } else {
+        const play_st = engine.getState();
 
-    const play_st = engine.getState();
+        var row_buf: [160]u8 = undefined;
+        var dbuf: [16]u8 = undefined;
 
-    var row_buf: [160]u8 = undefined;
-    var dbuf: [16]u8 = undefined;
+        for (0..vis_rows) |r| {
+            const idx = playlist.scroll_top + r;
+            if (idx >= playlist.tracks.items.len) break;
+            const tr = &playlist.tracks.items[idx];
+            const is_cur = (playlist.current_idx != null and playlist.current_idx.? == idx);
+            const is_sel = (playlist.selected_idx == idx);
 
-    for (0..vis_rows) |r| {
-        const idx = playlist.scroll_top + r;
-        if (idx >= playlist.tracks.items.len) break;
-        const tr = &playlist.tracks.items[idx];
-        const is_cur = (playlist.current_idx != null and playlist.current_idx.? == idx);
-        const is_sel = (playlist.selected_idx == idx);
+            const row_bg = if (is_sel and focused) th.sel_bg else if (is_cur) th.tracker_row_hi else th.lcd_bg;
+            const row_fg = if (is_sel and focused) th.sel_fg else if (is_cur) th.playing_fg else th.lcd_fg;
+            const ry = list_y + @as(i32, @intCast(r));
 
-        const row_bg = if (is_sel and focused) th.sel_bg else if (is_cur) th.tracker_row_hi else th.lcd_bg;
-        const row_fg = if (is_sel and focused) th.sel_fg else if (is_cur) th.playing_fg else th.lcd_fg;
-        const ry = list_y + @as(i32, @intCast(r));
+            term.fillRect(list_x, ry, list_w, 1, ' ', row_fg, row_bg);
 
-        term.fillRect(list_x, ry, list_w, 1, ' ', row_fg, row_bg);
+            // Clean Play / Pause / Stop icon on the active track (instead of animated mini-bars)
+            if (is_cur) {
+                const cur_glyph: u21 = switch (play_st) {
+                    .playing => term_mod.GLYPH_PLAY,
+                    .paused => 0x2016, // ‖
+                    .stopped => term_mod.GLYPH_STOP,
+                };
+                const cur_col = if (play_st == .playing) th.text_highlight else th.playing_fg;
+                term.setCell(list_x, ry, cur_glyph, cur_col, row_bg, true);
+            } else {
+                term.setCell(list_x, ry, term_mod.GLYPH_FILE_AUDIO, if (is_sel and focused) th.sel_fg else th.text_muted, row_bg, false);
+            }
 
-        // Clean Play / Pause / Stop icon on the active track (instead of animated mini-bars)
-        if (is_cur) {
-            const cur_glyph: u21 = switch (play_st) {
-                .playing => term_mod.GLYPH_PLAY,
-                .paused => 0x2016, // ‖
-                .stopped => term_mod.GLYPH_STOP,
-            };
-            const cur_col = if (play_st == .playing) th.text_highlight else th.playing_fg;
-            term.setCell(list_x, ry, cur_glyph, cur_col, row_bg, true);
-        } else {
-            term.setCell(list_x, ry, term_mod.GLYPH_FILE_AUDIO, if (is_sel and focused) th.sel_fg else th.text_muted, row_bg, false);
+            const title_s = if (tr.artist.len > 0)
+                (std.fmt.bufPrint(&row_buf, " {d:0>3}. {s} - {s}", .{ idx + 1, tr.artist, tr.display_name }) catch tr.display_name)
+            else
+                (std.fmt.bufPrint(&row_buf, " {d:0>3}. {s}", .{ idx + 1, tr.display_name }) catch tr.display_name);
+
+            const right_reserved: i32 = if (list_w >= 36) 15 else 7;
+            _ = term.putStr(list_x + 1, ry, list_w - right_reserved - 1, title_s, row_fg, row_bg, is_cur or (is_sel and focused));
+
+            // Rounded Powerline format chip + duration on right
+            if (list_w >= 36) {
+                const chip_bg = if (is_cur) th.pill_primary_bg else th.pill_secondary_bg;
+                const chip_fg = if (is_cur) th.pill_primary_fg else th.lcd_accent;
+                const cs = std.mem.trim(u8, tr.codecSlice(), " ");
+                _ = term.drawRoundedChip(list_x + list_w - 14, ry, cs, chip_fg, chip_bg, row_bg, is_cur);
+            }
+            const ds = if (tr.duration_sec > 0.0) fmtTime(&dbuf, tr.duration_sec) else "--:--";
+            _ = term.putStr(list_x + list_w - 6, ry, 6, ds, if (is_cur) th.text_highlight else th.text_muted, row_bg, is_cur);
         }
-
-        const title_s = if (tr.artist.len > 0)
-            (std.fmt.bufPrint(&row_buf, " {d:0>3}. {s} - {s}", .{ idx + 1, tr.artist, tr.display_name }) catch tr.display_name)
-        else
-            (std.fmt.bufPrint(&row_buf, " {d:0>3}. {s}", .{ idx + 1, tr.display_name }) catch tr.display_name);
-
-        const right_reserved: i32 = if (list_w >= 36) 15 else 7;
-        _ = term.putStr(list_x + 1, ry, list_w - right_reserved - 1, title_s, row_fg, row_bg, is_cur or (is_sel and focused));
-
-        // Rounded Powerline format chip + duration on right
-        if (list_w >= 36) {
-            const chip_bg = if (is_cur) th.pill_primary_bg else th.pill_secondary_bg;
-            const chip_fg = if (is_cur) th.pill_primary_fg else th.lcd_accent;
-            const cs = std.mem.trim(u8, tr.codecSlice(), " ");
-            _ = term.drawRoundedChip(list_x + list_w - 14, ry, cs, chip_fg, chip_bg, row_bg, is_cur);
-        }
-        const ds = if (tr.duration_sec > 0.0) fmtTime(&dbuf, tr.duration_sec) else "--:--";
-        _ = term.putStr(list_x + list_w - 6, ry, 6, ds, if (is_cur) th.text_highlight else th.text_muted, row_bg, is_cur);
     }
 
     // Bottom Winamp-style Playlist Action Bar with Rounded Powerline Chips!
@@ -1161,12 +1193,12 @@ fn drawPlaylistPanel(
     bx += drawChipButton(term, bx, fy, "+ADD", false, th, th.chassis_bg, &view.hits.pl_btn_add) + 1;
     bx += drawChipButton(term, bx, fy, "-REM", false, th, th.chassis_bg, &view.hits.pl_btn_rem) + 1;
     bx += drawChipButton(term, bx, fy, "-DIR", false, th, th.chassis_bg, &view.hits.pl_btn_rem_dir) + 1;
-    bx += drawChipButton(term, bx, fy, "CLR", false, th, th.chassis_bg, &view.hits.pl_btn_clr) + 1;
+    bx += drawChipButton(term, bx, fy, "REM ALL", false, th, th.chassis_bg, &view.hits.pl_btn_clr) + 1;
     if (bx + 10 < x + w - 1) {
         bx += drawChipButton(term, bx, fy, "+12 DEMO", false, th, th.chassis_bg, &view.hits.pl_btn_demo) + 1;
     }
     if (bx + 16 < x + w - 1) {
-        _ = term.putStr(bx, fy, x + w - bx - 1, " [O]Dir [Del]Rem [Shift+D]RemDir", th.text_muted, th.chassis_bg, false);
+        _ = term.putStr(bx, fy, x + w - bx - 1, " [Del]Rem [Shift+Del]RemAll", th.text_muted, th.chassis_bg, false);
     }
 }
 
@@ -1229,7 +1261,7 @@ fn drawStatusBar(
 
     // Right-aligned Powerline rounded version chip
     if (w >= 90) {
-        _ = term.drawRoundedChip(x + w - 9, y, " v1.0 ", th.pill_secondary_fg, th.pill_secondary_bg, th.bg_outer, true);
+        _ = term.drawRoundedChip(x + w - 11, y, " v1.1.1 ", th.pill_secondary_fg, th.pill_secondary_bg, th.bg_outer, true);
     }
 }
 
@@ -1247,12 +1279,14 @@ fn drawBrowserModal(term: *Terminal, view: *AppView, browser: *pl_mod.FileBrowse
         (if (builtin.os.tag == .windows) "MY COMPUTER // WINDOWS DRIVES (Select a drive root)" else "SYSTEM ROOTS & MOUNTED VOLUMES (Select a mount)")
     else
         browser.cwd_path;
-    const btns_w: i32 = 40;
+    const btns_w: i32 = 50;
     _ = term.putStr(mx + 2, my + 1, @max(10, mw - btns_w - 4), path_display, th.lcd_accent, th.chassis_bg, true);
 
     var bx = mx + mw - 2;
     bx -= 7; // CLOSE
     _ = drawChipButton(term, bx, my + 1, "CLOSE", false, th, th.chassis_bg, &view.hits.br_btn_close);
+    bx -= 10; // REM ALL + gap
+    _ = drawChipButton(term, bx, my + 1, "REM ALL", false, th, th.chassis_bg, &view.hits.br_btn_clr_all);
     bx -= 11; // -REM DIR + gap
     _ = drawChipButton(term, bx, my + 1, "-REM DIR", false, th, th.chassis_bg, &view.hits.br_btn_rem_dir);
     bx -= 11; // +ADD DIR + gap
@@ -1301,7 +1335,35 @@ fn drawBrowserModal(term: *Terminal, view: *AppView, browser: *pl_mod.FileBrowse
     if (st.len > 0) {
         _ = term.putStr(mx + 2, my + mh - 3, mw - 4, st, th.playing_fg, th.chassis_bg, true);
     }
-    _ = term.putStr(mx + 2, my + mh - 2, mw - 4, " [Enter]Open/Play  [Space]Queue  [A]+Add Dir  [R]-Rem Dir  [G]Drives  [Bksp]Up", th.text_muted, th.chassis_bg, false);
+    _ = term.putStr(mx + 2, my + mh - 2, mw - 4, " [Enter]Open  [Space]Queue  [A]+AddDir  [R]-RemDir  [X]RemAll  [G]Drives  [Bksp]Up", th.text_muted, th.chassis_bg, false);
+}
+
+fn drawRecursivePromptModal(term: *Terminal, view: *AppView, th: *const Theme, w: i32, h: i32) void {
+    const mw: i32 = @min(w - 6, 70);
+    const mh: i32 = 9;
+    const mx = @divTrunc(w - mw, 2);
+    const my = @divTrunc(h - mh, 2);
+
+    term.drawBevelBox(mx, my, mw, mh, th.chassis_bg, th.bevel_hi, th.bevel_lo);
+    drawTitleBar(term, th, mx + 1, my, mw - 2, "ADD FOLDER // SUBFOLDERS DETECTED", "[ESC] CANCEL", true);
+
+    term.drawLcdBox(mx + 2, my + 1, mw - 4, 5, th.lcd_bg, th.bevel_hi, th.bevel_lo);
+
+    var info_buf: [160]u8 = undefined;
+    const path_s = view.pending_add_dir.slice();
+    const path_line = std.fmt.bufPrint(&info_buf, " Folder: {s}", .{path_s}) catch " Folder";
+    _ = term.putStr(mx + 3, my + 2, mw - 6, path_line, th.lcd_accent, th.lcd_bg, true);
+
+    const sub_s = std.fmt.bufPrint(&info_buf, " Found {d} subfolder(s) inside. Add audio files recursively?", .{view.pending_add_dir.subdir_count}) catch " Subfolders detected. Add recursively?";
+    _ = term.putStr(mx + 3, my + 3, mw - 6, sub_s, th.text_highlight, th.lcd_bg, true);
+    _ = term.putStr(mx + 3, my + 4, mw - 6, " [R / Enter] Include Subfolders   [F] This Folder Only   [Esc] Cancel", th.text_muted, th.lcd_bg, false);
+
+    // Centered Rounded Powerline Chip Action Buttons
+    const by = my + 7;
+    var bx = mx + 3;
+    bx += drawChipButton(term, bx, by, "󰉓 RECURSIVE [R]", true, th, th.chassis_bg, &view.hits.confirm_btn_recursive) + 2;
+    bx += drawChipButton(term, bx, by, "󰉋 THIS FOLDER ONLY [F]", false, th, th.chassis_bg, &view.hits.confirm_btn_flat) + 2;
+    _ = drawChipButton(term, bx, by, "CANCEL", false, th, th.chassis_bg, &view.hits.confirm_btn_cancel);
 }
 
 fn drawHelpModal(term: *Terminal, th: *const Theme, w: i32, h: i32) void {
@@ -1389,7 +1451,7 @@ fn drawAboutModal(term: *Terminal, view: *const AppView, th: *const Theme, w: i3
     // Animated mini VU pulse bar under the logo inside the LCD
     const sub_y = banner_y + 5;
     if (sub_y < my + mh - 2) {
-        const sub_txt = " v1.0.0  •  Winamp 2.9x + AdTracker II / RAD Player in your Terminal ";
+        const sub_txt = " v1.1.1  •  Winamp 2.9x + AdTracker II / RAD Player in your Terminal ";
         const sub_ox = banner_x + @max(1, @divTrunc(banner_w - @as(i32, @intCast(sub_txt.len)), 2));
         _ = term.putStr(sub_ox, sub_y, banner_w - 2, sub_txt, th.text_highlight, th.lcd_bg, true);
     }
@@ -1421,11 +1483,11 @@ fn drawAboutModal(term: *Terminal, view: *const AppView, th: *const Theme, w: i3
             .{ .key = "AUDIO OUT  ", .val = switch (builtin.os.tag) {
                 .windows => "Windows WinMM (waveOut low-latency quad-buffered PCM 44.1kHz)",
                 .macos => "macOS CoreAudio (ffplay / SoX 44.1kHz stereo PCM stream)",
-                else => "Linux PipeWire / PulseAudio / ALSA (44.1kHz stereo PCM)",
+                else => "Linux PulseAudio / WSLg / PipeWire / ALSA (44.1kHz stereo PCM)",
             }, .accent = false },
-            .{ .key = "DECODERS   ", .val = "FFmpeg (openmpt/gme) + vgmstream + zxtune123 + sidplayfp (165+ fmts)", .accent = false },
+            .{ .key = "DECODERS   ", .val = "Built-in GM MIDI FM Synth + FFmpeg/openmpt/gme + vgmstream + zxtune", .accent = false },
             .{ .key = "DSP & VIS  ", .val = "10-Band Biquad EQ, Radix-2 Cooley-Tukey FFT, Stereo VU & Phase", .accent = false },
-            .{ .key = "FM SYNTH   ", .val = "Built-in 8-Ch OPL2 / RAD / FT2 Synthesizer (12 Original Tracks)", .accent = false },
+            .{ .key = "FM SYNTH   ", .val = "Built-in 48-Voice GM MIDI + 8-Ch OPL2/RAD/FT2 (12 Original Tracks)", .accent = false },
             .{ .key = "FONTS / UI ", .val = "Nerd Fonts + Powerline Chevrons + 2x4 Braille Sub-pixel Canvas", .accent = false },
             .{ .key = "INSPIRATION", .val = "Nullsoft Winamp 2.9x, AdTracker II (DOS OPL2), RAD & FastTracker II", .accent = true },
         };
