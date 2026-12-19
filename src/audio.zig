@@ -1,63 +1,72 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const dsp = @import("dsp.zig");
 const synth = @import("synth.zig");
 const formats = @import("formats.zig");
+const term_mod = @import("term.zig");
 
-const HANDLE = ?*anyopaque;
-const HWAVEOUT = ?*anyopaque;
-const MMRESULT = u32;
-const DWORD = u32;
-const WORD = u16;
-const UINT = u32;
-const BOOL = i32;
+const is_windows = (builtin.os.tag == .windows);
 
-const WAVE_MAPPER: UINT = 0xFFFFFFFF;
-const WAVE_FORMAT_PCM: WORD = 1;
-const CALLBACK_EVENT: DWORD = 0x00050000;
-const WHDR_DONE: DWORD = 0x00000001;
-const WHDR_PREPARED: DWORD = 0x00000002;
+const win_audio = if (is_windows) struct {
+    pub const HANDLE = ?*anyopaque;
+    pub const HWAVEOUT = ?*anyopaque;
+    pub const MMRESULT = u32;
+    pub const DWORD = u32;
+    pub const WORD = u16;
+    pub const UINT = u32;
+    pub const BOOL = i32;
 
-const WAVEFORMATEX = extern struct {
-    wFormatTag: WORD,
-    nChannels: WORD,
-    nSamplesPerSec: DWORD,
-    nAvgBytesPerSec: DWORD,
-    nBlockAlign: WORD,
-    wBitsPerSample: WORD,
-    cbSize: WORD,
+    pub const WAVE_MAPPER: UINT = 0xFFFFFFFF;
+    pub const WAVE_FORMAT_PCM: WORD = 1;
+    pub const CALLBACK_EVENT: DWORD = 0x00050000;
+    pub const WHDR_DONE: DWORD = 0x00000001;
+    pub const WHDR_PREPARED: DWORD = 0x00000002;
+
+    pub const WAVEFORMATEX = extern struct {
+        wFormatTag: WORD,
+        nChannels: WORD,
+        nSamplesPerSec: DWORD,
+        nAvgBytesPerSec: DWORD,
+        nBlockAlign: WORD,
+        wBitsPerSample: WORD,
+        cbSize: WORD,
+    };
+
+    pub const WAVEHDR = extern struct {
+        lpData: [*]u8,
+        dwBufferLength: DWORD,
+        dwBytesRecorded: DWORD,
+        dwUser: usize,
+        dwFlags: DWORD,
+        dwLoops: DWORD,
+        lpNext: ?*WAVEHDR,
+        reserved: usize,
+    };
+
+    pub extern "winmm" fn waveOutOpen(
+        phwo: *HWAVEOUT,
+        uDeviceID: UINT,
+        pwfx: *const WAVEFORMATEX,
+        dwCallback: usize,
+        dwInstance: usize,
+        fdwOpen: DWORD,
+    ) callconv(.winapi) MMRESULT;
+
+    pub extern "winmm" fn waveOutPrepareHeader(hwo: HWAVEOUT, pwh: *WAVEHDR, cbwh: UINT) callconv(.winapi) MMRESULT;
+    pub extern "winmm" fn waveOutUnprepareHeader(hwo: HWAVEOUT, pwh: *WAVEHDR, cbwh: UINT) callconv(.winapi) MMRESULT;
+    pub extern "winmm" fn waveOutWrite(hwo: HWAVEOUT, pwh: *WAVEHDR, cbwh: UINT) callconv(.winapi) MMRESULT;
+    pub extern "winmm" fn waveOutReset(hwo: HWAVEOUT) callconv(.winapi) MMRESULT;
+    pub extern "winmm" fn waveOutClose(hwo: HWAVEOUT) callconv(.winapi) MMRESULT;
+
+    pub extern "kernel32" fn CreateEventW(lpEventAttributes: ?*anyopaque, bManualReset: BOOL, bInitialState: BOOL, lpName: ?[*:0]const u16) callconv(.winapi) HANDLE;
+    pub extern "kernel32" fn CloseHandle(hObject: HANDLE) callconv(.winapi) BOOL;
+    pub extern "kernel32" fn WaitForSingleObject(hHandle: HANDLE, dwMilliseconds: DWORD) callconv(.winapi) DWORD;
+    pub extern "kernel32" fn SetEvent(hEvent: HANDLE) callconv(.winapi) BOOL;
+} else struct {
+    pub const HANDLE = void;
+    pub const HWAVEOUT = void;
+    pub const WAVEHDR = struct { dwFlags: u32 = 0 };
 };
-
-const WAVEHDR = extern struct {
-    lpData: [*]u8,
-    dwBufferLength: DWORD,
-    dwBytesRecorded: DWORD,
-    dwUser: usize,
-    dwFlags: DWORD,
-    dwLoops: DWORD,
-    lpNext: ?*WAVEHDR,
-    reserved: usize,
-};
-
-extern "winmm" fn waveOutOpen(
-    phwo: *HWAVEOUT,
-    uDeviceID: UINT,
-    pwfx: *const WAVEFORMATEX,
-    dwCallback: usize,
-    dwInstance: usize,
-    fdwOpen: DWORD,
-) callconv(.winapi) MMRESULT;
-
-extern "winmm" fn waveOutPrepareHeader(hwo: HWAVEOUT, pwh: *WAVEHDR, cbwh: UINT) callconv(.winapi) MMRESULT;
-extern "winmm" fn waveOutUnprepareHeader(hwo: HWAVEOUT, pwh: *WAVEHDR, cbwh: UINT) callconv(.winapi) MMRESULT;
-extern "winmm" fn waveOutWrite(hwo: HWAVEOUT, pwh: *WAVEHDR, cbwh: UINT) callconv(.winapi) MMRESULT;
-extern "winmm" fn waveOutReset(hwo: HWAVEOUT) callconv(.winapi) MMRESULT;
-extern "winmm" fn waveOutClose(hwo: HWAVEOUT) callconv(.winapi) MMRESULT;
-
-extern "kernel32" fn CreateEventW(lpEventAttributes: ?*anyopaque, bManualReset: BOOL, bInitialState: BOOL, lpName: ?[*:0]const u16) callconv(.winapi) HANDLE;
-extern "kernel32" fn CloseHandle(hObject: HANDLE) callconv(.winapi) BOOL;
-extern "kernel32" fn WaitForSingleObject(hHandle: HANDLE, dwMilliseconds: DWORD) callconv(.winapi) DWORD;
-extern "kernel32" fn SetEvent(hEvent: HANDLE) callconv(.winapi) BOOL;
-extern "kernel32" fn Sleep(dwMilliseconds: DWORD) callconv(.winapi) void;
 
 pub const PlayState = enum(u8) {
     stopped = 0,
@@ -161,11 +170,12 @@ pub const AudioEngine = struct {
     wav_src_count: usize = 0,
     wav_src_pos: f64 = 0.0,
 
-    // WinMM buffers
+    // Audio output buffers & OS handles
     pcm_bufs: [NUM_BUFFERS][BYTES_PER_BUF]u8 = undefined,
-    headers: [NUM_BUFFERS]WAVEHDR = undefined,
-    hwo: HWAVEOUT = null,
-    event_handle: HANDLE = null,
+    headers: if (is_windows) [NUM_BUFFERS]win_audio.WAVEHDR else void = if (is_windows) undefined else {},
+    hwo: if (is_windows) win_audio.HWAVEOUT else void = if (is_windows) null else {},
+    event_handle: if (is_windows) win_audio.HANDLE else void = if (is_windows) null else {},
+    posix_sink: ?std.process.Child = null,
 
     pub fn init(gpa: std.mem.Allocator, io: std.Io, eq: *dsp.GraphicEq, analyzer: *dsp.Analyzer) !*AudioEngine {
         const self = try gpa.create(AudioEngine);
@@ -183,10 +193,16 @@ pub const AudioEngine = struct {
         self.thread = try std.Thread.spawn(.{}, audioThreadMain, .{self});
     }
 
+    fn wakeAudioThread(self: *AudioEngine) void {
+        if (comptime is_windows) {
+            if (self.event_handle) |ev| _ = win_audio.SetEvent(ev);
+        }
+    }
+
     pub fn deinit(self: *AudioEngine) void {
         self.sendSimpleCmd(.quit);
         self.running.store(false, .release);
-        if (self.event_handle) |ev| _ = SetEvent(ev);
+        self.wakeAudioThread();
         if (self.thread) |th| th.join();
         self.gpa.destroy(self);
     }
@@ -195,7 +211,7 @@ pub const AudioEngine = struct {
         self.mutex.lockUncancelable(self.io);
         self.cmd_tag = tag;
         self.mutex.unlock(self.io);
-        if (self.event_handle) |ev| _ = SetEvent(ev);
+        self.wakeAudioThread();
     }
 
     pub fn playFile(self: *AudioEngine, path: []const u8, start_sec: f64) void {
@@ -211,7 +227,7 @@ pub const AudioEngine = struct {
         self.subsong_idx.store(0, .release);
         self.track_ended.store(false, .release);
         self.play_state.store(@intFromEnum(PlayState.playing), .release);
-        if (self.event_handle) |ev| _ = SetEvent(ev);
+        self.wakeAudioThread();
     }
 
     pub fn playDemo(self: *AudioEngine, demo_idx: usize, start_sec: f64) void {
@@ -224,7 +240,7 @@ pub const AudioEngine = struct {
         self.subsong_idx.store(0, .release);
         self.track_ended.store(false, .release);
         self.play_state.store(@intFromEnum(PlayState.playing), .release);
-        if (self.event_handle) |ev| _ = SetEvent(ev);
+        self.wakeAudioThread();
     }
 
     pub fn seekTo(self: *AudioEngine, sec: f64) void {
@@ -233,7 +249,7 @@ pub const AudioEngine = struct {
         self.cmd_tag = .seek;
         self.mutex.unlock(self.io);
         self.track_ended.store(false, .release);
-        if (self.event_handle) |ev| _ = SetEvent(ev);
+        self.wakeAudioThread();
     }
 
     pub fn setSubsong(self: *AudioEngine, sub: u32) void {
@@ -245,7 +261,7 @@ pub const AudioEngine = struct {
         self.subsong_idx.store(sub, .release);
         self.track_ended.store(false, .release);
         self.play_state.store(@intFromEnum(PlayState.playing), .release);
-        if (self.event_handle) |ev| _ = SetEvent(ev);
+        self.wakeAudioThread();
     }
 
     pub fn getSubsong(self: *AudioEngine) u32 {
@@ -259,7 +275,7 @@ pub const AudioEngine = struct {
             .paused => self.play_state.store(@intFromEnum(PlayState.playing), .release),
             .stopped => {},
         }
-        if (self.event_handle) |ev| _ = SetEvent(ev);
+        self.wakeAudioThread();
     }
 
     pub fn pause(self: *AudioEngine) void {
@@ -273,7 +289,7 @@ pub const AudioEngine = struct {
         const cur: PlayState = @enumFromInt(self.play_state.load(.acquire));
         if (cur == .paused) {
             self.play_state.store(@intFromEnum(PlayState.playing), .release);
-            if (self.event_handle) |ev| _ = SetEvent(ev);
+            self.wakeAudioThread();
         }
     }
 
@@ -704,59 +720,115 @@ pub const AudioEngine = struct {
         return produced;
     }
 
-    fn openWaveOut(self: *AudioEngine) bool {
-        self.event_handle = CreateEventW(null, 0, 0, null);
-        var wfx = WAVEFORMATEX{
-            .wFormatTag = WAVE_FORMAT_PCM,
-            .nChannels = 2,
-            .nSamplesPerSec = 44100,
-            .nAvgBytesPerSec = 44100 * 4,
-            .nBlockAlign = 4,
-            .wBitsPerSample = 16,
-            .cbSize = 0,
-        };
-        const res = waveOutOpen(
-            &self.hwo,
-            WAVE_MAPPER,
-            &wfx,
-            @intFromPtr(self.event_handle),
-            0,
-            CALLBACK_EVENT,
-        );
-        if (res != 0 or self.hwo == null) {
-            self.setErrorMsg("Could not open Windows audio device (waveOutOpen)");
-            return false;
-        }
-        for (0..NUM_BUFFERS) |i| {
-            @memset(&self.pcm_bufs[i], 0);
-            self.headers[i] = WAVEHDR{
-                .lpData = &self.pcm_bufs[i],
-                .dwBufferLength = BYTES_PER_BUF,
-                .dwBytesRecorded = 0,
-                .dwUser = i,
-                .dwFlags = WHDR_DONE,
-                .dwLoops = 0,
-                .lpNext = null,
-                .reserved = 0,
+    fn openAudioOutput(self: *AudioEngine) bool {
+        if (comptime is_windows) {
+            self.event_handle = win_audio.CreateEventW(null, 0, 0, null);
+            var wfx = win_audio.WAVEFORMATEX{
+                .wFormatTag = win_audio.WAVE_FORMAT_PCM,
+                .nChannels = 2,
+                .nSamplesPerSec = 44100,
+                .nAvgBytesPerSec = 44100 * 4,
+                .nBlockAlign = 4,
+                .wBitsPerSample = 16,
+                .cbSize = 0,
             };
-            _ = waveOutPrepareHeader(self.hwo, &self.headers[i], @sizeOf(WAVEHDR));
-            self.headers[i].dwFlags |= WHDR_DONE;
+            const res = win_audio.waveOutOpen(
+                &self.hwo,
+                win_audio.WAVE_MAPPER,
+                &wfx,
+                @intFromPtr(self.event_handle),
+                0,
+                win_audio.CALLBACK_EVENT,
+            );
+            if (res != 0 or self.hwo == null) {
+                self.setErrorMsg("Could not open Windows audio device (waveOutOpen)");
+                return false;
+            }
+            for (0..NUM_BUFFERS) |i| {
+                @memset(&self.pcm_bufs[i], 0);
+                self.headers[i] = win_audio.WAVEHDR{
+                    .lpData = &self.pcm_bufs[i],
+                    .dwBufferLength = BYTES_PER_BUF,
+                    .dwBytesRecorded = 0,
+                    .dwUser = i,
+                    .dwFlags = win_audio.WHDR_DONE,
+                    .dwLoops = 0,
+                    .lpNext = null,
+                    .reserved = 0,
+                };
+                _ = win_audio.waveOutPrepareHeader(self.hwo, &self.headers[i], @sizeOf(win_audio.WAVEHDR));
+                self.headers[i].dwFlags |= win_audio.WHDR_DONE;
+            }
+            return true;
+        } else {
+            return self.openPosixSink();
         }
-        return true;
     }
 
-    fn closeWaveOut(self: *AudioEngine) void {
-        if (self.hwo != null) {
-            _ = waveOutReset(self.hwo);
-            for (0..NUM_BUFFERS) |i| {
-                _ = waveOutUnprepareHeader(self.hwo, &self.headers[i], @sizeOf(WAVEHDR));
-            }
-            _ = waveOutClose(self.hwo);
-            self.hwo = null;
+    fn openPosixSink(self: *AudioEngine) bool {
+        if (comptime is_windows) return false;
+        self.closePosixSink();
+
+        const linux_sinks = [_][]const []const u8{
+            &.{ "pw-cat", "--playback", "--raw", "--format", "s16", "--rate", "44100", "--channels", "2", "-" },
+            &.{ "paplay", "--raw", "--format=s16le", "--rate=44100", "--channels=2", "--latency-msec=40" },
+            &.{ "aplay", "-q", "-f", "S16_LE", "-r", "44100", "-c", "2", "-" },
+            &.{ "ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-f", "s16le", "-ar", "44100", "-ac", "2", "-i", "pipe:0" },
+        };
+        const macos_sinks = [_][]const []const u8{
+            &.{ "ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-f", "s16le", "-ar", "44100", "-ac", "2", "-i", "pipe:0" },
+            &.{ "play", "-q", "-t", "raw", "-r", "44100", "-e", "signed-integer", "-b", "16", "-c", "2", "-" },
+        };
+
+        const candidates = if (builtin.os.tag == .macos) macos_sinks[0..] else linux_sinks[0..];
+        for (candidates) |argv| {
+            if (std.process.spawn(self.io, .{
+                .argv = argv,
+                .stdin = .pipe,
+                .stdout = .ignore,
+                .stderr = .ignore,
+            })) |child| {
+                self.posix_sink = child;
+                return true;
+            } else |_| {}
         }
-        if (self.event_handle != null) {
-            _ = CloseHandle(self.event_handle);
-            self.event_handle = null;
+        return false;
+    }
+
+    fn closePosixSink(self: *AudioEngine) void {
+        if (self.posix_sink) |*sink| {
+            sink.kill(self.io);
+            self.posix_sink = null;
+        }
+    }
+
+    fn resetAudioOutput(self: *AudioEngine) void {
+        if (comptime is_windows) {
+            if (self.hwo != null) {
+                _ = win_audio.waveOutReset(self.hwo);
+                for (0..NUM_BUFFERS) |i| self.headers[i].dwFlags |= win_audio.WHDR_DONE;
+            }
+        } else {
+            self.closePosixSink();
+        }
+    }
+
+    fn closeAudioOutput(self: *AudioEngine) void {
+        if (comptime is_windows) {
+            if (self.hwo != null) {
+                _ = win_audio.waveOutReset(self.hwo);
+                for (0..NUM_BUFFERS) |i| {
+                    _ = win_audio.waveOutUnprepareHeader(self.hwo, &self.headers[i], @sizeOf(win_audio.WAVEHDR));
+                }
+                _ = win_audio.waveOutClose(self.hwo);
+                self.hwo = null;
+            }
+            if (self.event_handle != null) {
+                _ = win_audio.CloseHandle(self.event_handle);
+                self.event_handle = null;
+            }
+        } else {
+            self.closePosixSink();
         }
     }
 
@@ -779,10 +851,7 @@ pub const AudioEngine = struct {
             .quit => return false,
             .stop => {
                 self.killDecoder();
-                if (self.hwo != null) {
-                    _ = waveOutReset(self.hwo);
-                    for (0..NUM_BUFFERS) |i| self.headers[i].dwFlags |= WHDR_DONE;
-                }
+                self.resetAudioOutput();
                 self.eq.resetFilterStates();
                 self.analyzer.clear();
                 self.is_demo_active.store(false, .release);
@@ -790,10 +859,7 @@ pub const AudioEngine = struct {
             },
             .play_demo => {
                 self.killDecoder();
-                if (self.hwo != null) {
-                    _ = waveOutReset(self.hwo);
-                    for (0..NUM_BUFFERS) |i| self.headers[i].dwFlags |= WHDR_DONE;
-                }
+                self.resetAudioOutput();
                 self.current_is_demo = true;
                 self.current_demo_idx = demo_idx;
                 self.current_subsong = 0;
@@ -805,10 +871,7 @@ pub const AudioEngine = struct {
                 self.position_ms.store(@intFromFloat(self.fm.currentSeconds() * 1000.0), .release);
             },
             .play_file => {
-                if (self.hwo != null) {
-                    _ = waveOutReset(self.hwo);
-                    for (0..NUM_BUFFERS) |i| self.headers[i].dwFlags |= WHDR_DONE;
-                }
+                self.resetAudioOutput();
                 self.current_is_demo = false;
                 self.current_subsong = subsong;
                 self.is_demo_active.store(false, .release);
@@ -822,10 +885,7 @@ pub const AudioEngine = struct {
                 }
             },
             .seek => {
-                if (self.hwo != null) {
-                    _ = waveOutReset(self.hwo);
-                    for (0..NUM_BUFFERS) |i| self.headers[i].dwFlags |= WHDR_DONE;
-                }
+                self.resetAudioOutput();
                 self.eq.resetFilterStates();
                 if (self.current_is_demo) {
                     self.fm.seekSeconds(seek_sec);
@@ -837,10 +897,7 @@ pub const AudioEngine = struct {
             },
             .change_subsong => {
                 if (!self.current_is_demo and self.current_path_len > 0) {
-                    if (self.hwo != null) {
-                        _ = waveOutReset(self.hwo);
-                        for (0..NUM_BUFFERS) |i| self.headers[i].dwFlags |= WHDR_DONE;
-                    }
+                    self.resetAudioOutput();
                     self.current_subsong = subsong;
                     self.eq.resetFilterStates();
                     if (!self.spawnBestDecoder(self.current_path_buf[0..self.current_path_len], 0.0, subsong)) {
@@ -943,17 +1000,30 @@ pub const AudioEngine = struct {
 
         self.analyzer.pushSamples(&left_f, &right_f);
 
-        if (self.hwo != null) {
-            self.headers[buf_idx].dwFlags &= ~WHDR_DONE;
-            _ = waveOutWrite(self.hwo, &self.headers[buf_idx], @sizeOf(WAVEHDR));
+        if (comptime is_windows) {
+            if (self.hwo != null) {
+                self.headers[buf_idx].dwFlags &= ~win_audio.WHDR_DONE;
+                _ = win_audio.waveOutWrite(self.hwo, &self.headers[buf_idx], @sizeOf(win_audio.WAVEHDR));
+            }
+        } else {
+            if (self.posix_sink == null) {
+                _ = self.openPosixSink();
+            }
+            if (self.posix_sink) |*sink| {
+                if (sink.stdin) |stdin_f| {
+                    stdin_f.writeStreamingAll(self.io, dst) catch {
+                        self.closePosixSink();
+                    };
+                }
+            }
         }
 
         return !eof;
     }
 
     fn audioThreadMain(self: *AudioEngine) void {
-        const has_device = self.openWaveOut();
-        defer self.closeWaveOut();
+        const has_device = self.openAudioOutput();
+        defer self.closeAudioOutput();
         defer self.killDecoder();
 
         while (self.running.load(.acquire)) {
@@ -961,40 +1031,57 @@ pub const AudioEngine = struct {
 
             const st: PlayState = @enumFromInt(self.play_state.load(.acquire));
             if (st != .playing) {
-                if (self.event_handle) |ev| {
-                    _ = WaitForSingleObject(ev, 20);
+                if (comptime is_windows) {
+                    if (self.event_handle) |ev| {
+                        _ = win_audio.WaitForSingleObject(ev, 20);
+                    } else {
+                        term_mod.sleepMs(20);
+                    }
                 } else {
-                    Sleep(20);
+                    term_mod.sleepMs(20);
                 }
                 continue;
             }
 
-            if (!has_device) {
+            if (comptime is_windows) {
+                if (!has_device) {
+                    if (!self.fillAndSubmitBuffer(0)) {
+                        self.play_state.store(@intFromEnum(PlayState.stopped), .release);
+                        self.track_ended.store(true, .release);
+                    }
+                    term_mod.sleepMs(23);
+                    continue;
+                }
+
+                var submitted_any = false;
+                for (0..NUM_BUFFERS) |i| {
+                    if ((self.headers[i].dwFlags & win_audio.WHDR_DONE) != 0) {
+                        if (!self.fillAndSubmitBuffer(i)) {
+                            self.play_state.store(@intFromEnum(PlayState.stopped), .release);
+                            self.track_ended.store(true, .release);
+                            break;
+                        }
+                        submitted_any = true;
+                    }
+                }
+
+                if (!submitted_any) {
+                    if (self.event_handle) |ev| {
+                        _ = win_audio.WaitForSingleObject(ev, 15);
+                    } else {
+                        term_mod.sleepMs(10);
+                    }
+                }
+            } else {
+                // POSIX (Linux PipeWire/PulseAudio/ALSA & macOS CoreAudio via ffplay/SoX)
+                const had_sink = (self.posix_sink != null);
                 if (!self.fillAndSubmitBuffer(0)) {
                     self.play_state.store(@intFromEnum(PlayState.stopped), .release);
                     self.track_ended.store(true, .release);
                 }
-                Sleep(23);
-                continue;
-            }
-
-            var submitted_any = false;
-            for (0..NUM_BUFFERS) |i| {
-                if ((self.headers[i].dwFlags & WHDR_DONE) != 0) {
-                    if (!self.fillAndSubmitBuffer(i)) {
-                        self.play_state.store(@intFromEnum(PlayState.stopped), .release);
-                        self.track_ended.store(true, .release);
-                        break;
-                    }
-                    submitted_any = true;
-                }
-            }
-
-            if (!submitted_any) {
-                if (self.event_handle) |ev| {
-                    _ = WaitForSingleObject(ev, 15);
-                } else {
-                    Sleep(10);
+                // Pace headless fallback if no audio daemon is installed
+                if (!had_sink and self.posix_sink == null) {
+                    term_mod.sleepMs(23);
                 }
             }
         }

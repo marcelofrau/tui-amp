@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const dsp = @import("dsp.zig");
 const pl_mod = @import("playlist.zig");
 const synth = @import("synth.zig");
@@ -73,14 +74,33 @@ pub const ConfigStore = struct {
     pub fn init(gpa: std.mem.Allocator, io: std.Io, environ_map: ?*const std.process.Environ.Map) !ConfigStore {
         const dir_path = blk: {
             if (environ_map) |env| {
-                if (env.get("APPDATA")) |appdata| {
-                    if (appdata.len > 0) {
-                        break :blk try std.fs.path.join(gpa, &.{ appdata, "tui-amp" });
+                if (builtin.os.tag == .windows) {
+                    if (env.get("APPDATA")) |appdata| {
+                        if (appdata.len > 0) {
+                            break :blk try std.fs.path.join(gpa, &.{ appdata, "tui-amp" });
+                        }
                     }
-                }
-                if (env.get("USERPROFILE")) |home| {
-                    if (home.len > 0) {
-                        break :blk try std.fs.path.join(gpa, &.{ home, ".tui-amp" });
+                    if (env.get("USERPROFILE")) |home| {
+                        if (home.len > 0) {
+                            break :blk try std.fs.path.join(gpa, &.{ home, ".tui-amp" });
+                        }
+                    }
+                } else if (builtin.os.tag == .macos) {
+                    if (env.get("HOME")) |home| {
+                        if (home.len > 0) {
+                            break :blk try std.fs.path.join(gpa, &.{ home, "Library", "Application Support", "tui-amp" });
+                        }
+                    }
+                } else {
+                    if (env.get("XDG_CONFIG_HOME")) |xdg| {
+                        if (xdg.len > 0) {
+                            break :blk try std.fs.path.join(gpa, &.{ xdg, "tui-amp" });
+                        }
+                    }
+                    if (env.get("HOME")) |home| {
+                        if (home.len > 0) {
+                            break :blk try std.fs.path.join(gpa, &.{ home, ".config", "tui-amp" });
+                        }
                     }
                 }
             }

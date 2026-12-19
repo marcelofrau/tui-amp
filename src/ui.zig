@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const term_mod = @import("term.zig");
 const themes = @import("themes.zig");
 const dsp = @import("dsp.zig");
@@ -1242,7 +1243,10 @@ fn drawBrowserModal(term: *Terminal, view: *AppView, browser: *pl_mod.FileBrowse
     drawTitleBar(term, th, mx + 1, my, mw - 2, "FILE & FOLDER BROWSER (MULTI-DRIVE)", "[ESC] CLOSE", true);
 
     // Row my+1: Current path / Drives indicator + Quick Rounded Powerline Action Chips
-    const path_display = if (browser.in_drives_view) "MY COMPUTER // WINDOWS DRIVES (Select a drive root)" else browser.cwd_path;
+    const path_display = if (browser.in_drives_view)
+        (if (builtin.os.tag == .windows) "MY COMPUTER // WINDOWS DRIVES (Select a drive root)" else "SYSTEM ROOTS & MOUNTED VOLUMES (Select a mount)")
+    else
+        browser.cwd_path;
     const btns_w: i32 = 40;
     _ = term.putStr(mx + 2, my + 1, @max(10, mw - btns_w - 4), path_display, th.lcd_accent, th.chassis_bg, true);
 
@@ -1414,7 +1418,11 @@ fn drawAboutModal(term: *Terminal, view: *const AppView, th: *const Theme, w: i3
             .{ .key = "AUTHOR     ", .val = "Marcelo Frau  <https://github.com/marcelofrau/tui-amp>", .accent = true },
             .{ .key = "LICENSE    ", .val = "GNU General Public License v3.0 (GPL-3.0) — Free & Open Source", .accent = false },
             .{ .key = "LANGUAGE   ", .val = "Zig 0.17.1 (Zero-flicker 60 FPS TrueColor TUI + Native DSP)", .accent = false },
-            .{ .key = "AUDIO OUT  ", .val = "Windows WinMM (waveOut low-latency quad-buffered PCM 44.1kHz)", .accent = false },
+            .{ .key = "AUDIO OUT  ", .val = switch (builtin.os.tag) {
+                .windows => "Windows WinMM (waveOut low-latency quad-buffered PCM 44.1kHz)",
+                .macos => "macOS CoreAudio (ffplay / SoX 44.1kHz stereo PCM stream)",
+                else => "Linux PipeWire / PulseAudio / ALSA (44.1kHz stereo PCM)",
+            }, .accent = false },
             .{ .key = "DECODERS   ", .val = "FFmpeg (openmpt/gme) + vgmstream + zxtune123 + sidplayfp (165+ fmts)", .accent = false },
             .{ .key = "DSP & VIS  ", .val = "10-Band Biquad EQ, Radix-2 Cooley-Tukey FFT, Stereo VU & Phase", .accent = false },
             .{ .key = "FM SYNTH   ", .val = "Built-in 8-Ch OPL2 / RAD / FT2 Synthesizer (12 Original Tracks)", .accent = false },

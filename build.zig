@@ -16,6 +16,8 @@ pub fn build(b: *std.Build) void {
     if (target.result.os.tag == .windows) {
         exe.root_module.linkSystemLibrary("winmm", .{});
         exe.root_module.linkSystemLibrary("kernel32", .{});
+    } else if (target.result.os.tag == .macos) {
+        exe.root_module.link_libc = true;
     }
 
     b.installArtifact(exe);
@@ -36,7 +38,10 @@ pub fn build(b: *std.Build) void {
     if (target.result.os.tag == .windows) {
         unit_tests.root_module.linkSystemLibrary("winmm", .{});
         unit_tests.root_module.linkSystemLibrary("kernel32", .{});
+    } else if (target.result.os.tag == .macos) {
+        unit_tests.root_module.link_libc = true;
     }
+
     const run_unit_tests = b.addRunArtifact(unit_tests);
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_unit_tests.step);

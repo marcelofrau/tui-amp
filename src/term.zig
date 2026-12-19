@@ -3,112 +3,103 @@ const builtin = @import("builtin");
 const themes = @import("themes.zig");
 const Rgb = themes.Rgb;
 
-// Windows Console API declarations
-const BOOL = i32;
-const DWORD = u32;
-const WORD = u16;
-const WCHAR = u16;
-const SHORT = i16;
-const UINT = u32;
-const HANDLE = ?*anyopaque;
-const LPVOID = ?*anyopaque;
-const LPCVOID = ?*const anyopaque;
+pub const is_windows = (builtin.os.tag == .windows);
 
-const STD_INPUT_HANDLE: DWORD = @bitCast(@as(i32, -10));
-const STD_OUTPUT_HANDLE: DWORD = @bitCast(@as(i32, -11));
+// Windows Console API declarations (compiled only on Windows)
+const win = if (is_windows) struct {
+    pub const BOOL = i32;
+    pub const DWORD = u32;
+    pub const WORD = u16;
+    pub const WCHAR = u16;
+    pub const SHORT = i16;
+    pub const UINT = u32;
+    pub const HANDLE = ?*anyopaque;
+    pub const LPVOID = ?*anyopaque;
+    pub const LPCVOID = ?*const anyopaque;
 
-const ENABLE_PROCESSED_INPUT: DWORD = 0x0001;
-const ENABLE_LINE_INPUT: DWORD = 0x0002;
-const ENABLE_ECHO_INPUT: DWORD = 0x0004;
-const ENABLE_WINDOW_INPUT: DWORD = 0x0008;
-const ENABLE_MOUSE_INPUT: DWORD = 0x0010;
-const ENABLE_QUICK_EDIT_MODE: DWORD = 0x0040;
-const ENABLE_EXTENDED_FLAGS: DWORD = 0x0080;
+    pub const STD_INPUT_HANDLE: DWORD = @bitCast(@as(i32, -10));
+    pub const STD_OUTPUT_HANDLE: DWORD = @bitCast(@as(i32, -11));
 
-const ENABLE_PROCESSED_OUTPUT: DWORD = 0x0001;
-const ENABLE_VIRTUAL_TERMINAL_PROCESSING: DWORD = 0x0004;
-const DISABLE_NEWLINE_AUTO_WRAP: DWORD = 0x0008;
+    pub const ENABLE_PROCESSED_INPUT: DWORD = 0x0001;
+    pub const ENABLE_LINE_INPUT: DWORD = 0x0002;
+    pub const ENABLE_ECHO_INPUT: DWORD = 0x0004;
+    pub const ENABLE_WINDOW_INPUT: DWORD = 0x0008;
+    pub const ENABLE_MOUSE_INPUT: DWORD = 0x0010;
+    pub const ENABLE_QUICK_EDIT_MODE: DWORD = 0x0040;
+    pub const ENABLE_EXTENDED_FLAGS: DWORD = 0x0080;
 
-const KEY_EVENT_TYPE: WORD = 0x0001;
-const MOUSE_EVENT_TYPE: WORD = 0x0002;
-const WINDOW_BUFFER_SIZE_EVENT_TYPE: WORD = 0x0004;
+    pub const ENABLE_PROCESSED_OUTPUT: DWORD = 0x0001;
+    pub const ENABLE_VIRTUAL_TERMINAL_PROCESSING: DWORD = 0x0004;
+    pub const DISABLE_NEWLINE_AUTO_WRAP: DWORD = 0x0008;
 
-const MOUSE_MOVED: DWORD = 0x0001;
-const DOUBLE_CLICK: DWORD = 0x0002;
-const MOUSE_WHEELED: DWORD = 0x0004;
+    pub const KEY_EVENT_TYPE: WORD = 0x0001;
+    pub const MOUSE_EVENT_TYPE: WORD = 0x0002;
+    pub const WINDOW_BUFFER_SIZE_EVENT_TYPE: WORD = 0x0004;
 
-const COORD = extern struct {
-    X: SHORT,
-    Y: SHORT,
-};
+    pub const MOUSE_MOVED: DWORD = 0x0001;
+    pub const DOUBLE_CLICK: DWORD = 0x0002;
+    pub const MOUSE_WHEELED: DWORD = 0x0004;
 
-const SMALL_RECT = extern struct {
-    Left: SHORT,
-    Top: SHORT,
-    Right: SHORT,
-    Bottom: SHORT,
-};
+    pub const COORD = extern struct { X: SHORT, Y: SHORT };
+    pub const SMALL_RECT = extern struct { Left: SHORT, Top: SHORT, Right: SHORT, Bottom: SHORT };
+    pub const CONSOLE_SCREEN_BUFFER_INFO = extern struct {
+        dwSize: COORD,
+        dwCursorPosition: COORD,
+        wAttributes: WORD,
+        srWindow: SMALL_RECT,
+        dwMaximumWindowSize: COORD,
+    };
+    pub const KEY_EVENT_RECORD = extern struct {
+        bKeyDown: BOOL,
+        wRepeatCount: WORD,
+        wVirtualKeyCode: WORD,
+        wVirtualScanCode: WORD,
+        uChar: extern union { UnicodeChar: WCHAR, AsciiChar: u8 },
+        dwControlKeyState: DWORD,
+    };
+    pub const MOUSE_EVENT_RECORD = extern struct {
+        dwMousePosition: COORD,
+        dwButtonState: DWORD,
+        dwControlKeyState: DWORD,
+        dwEventFlags: DWORD,
+    };
+    pub const WINDOW_BUFFER_SIZE_RECORD = extern struct { dwSize: COORD };
+    pub const MENU_EVENT_RECORD = extern struct { dwCommandId: UINT };
+    pub const FOCUS_EVENT_RECORD = extern struct { bSetFocus: BOOL };
+    pub const INPUT_RECORD = extern struct {
+        EventType: WORD,
+        Event: extern union {
+            KeyEvent: KEY_EVENT_RECORD,
+            MouseEvent: MOUSE_EVENT_RECORD,
+            WindowBufferSizeEvent: WINDOW_BUFFER_SIZE_RECORD,
+            MenuEvent: MENU_EVENT_RECORD,
+            FocusEvent: FOCUS_EVENT_RECORD,
+        },
+    };
 
-const CONSOLE_SCREEN_BUFFER_INFO = extern struct {
-    dwSize: COORD,
-    dwCursorPosition: COORD,
-    wAttributes: WORD,
-    srWindow: SMALL_RECT,
-    dwMaximumWindowSize: COORD,
-};
+    pub extern "kernel32" fn GetStdHandle(nStdHandle: DWORD) callconv(.winapi) HANDLE;
+    pub extern "kernel32" fn GetConsoleMode(hConsoleHandle: HANDLE, lpMode: *DWORD) callconv(.winapi) BOOL;
+    pub extern "kernel32" fn SetConsoleMode(hConsoleHandle: HANDLE, dwMode: DWORD) callconv(.winapi) BOOL;
+    pub extern "kernel32" fn GetConsoleScreenBufferInfo(hConsoleOutput: HANDLE, lpConsoleScreenBufferInfo: *CONSOLE_SCREEN_BUFFER_INFO) callconv(.winapi) BOOL;
+    pub extern "kernel32" fn SetConsoleOutputCP(wCodePageID: UINT) callconv(.winapi) BOOL;
+    pub extern "kernel32" fn SetConsoleCP(wCodePageID: UINT) callconv(.winapi) BOOL;
+    pub extern "kernel32" fn GetNumberOfConsoleInputEvents(hConsoleInput: HANDLE, lpcNumberOfEvents: *DWORD) callconv(.winapi) BOOL;
+    pub extern "kernel32" fn ReadConsoleInputW(hConsoleInput: HANDLE, lpBuffer: [*]INPUT_RECORD, nLength: DWORD, lpNumberOfEventsRead: *DWORD) callconv(.winapi) BOOL;
+    pub extern "kernel32" fn WriteFile(hFile: HANDLE, lpBuffer: LPCVOID, nNumberOfBytesToWrite: DWORD, lpNumberOfBytesWritten: ?*DWORD, lpOverlapped: LPVOID) callconv(.winapi) BOOL;
+    pub extern "kernel32" fn Sleep(dwMilliseconds: DWORD) callconv(.winapi) void;
+} else struct {};
 
-const KEY_EVENT_RECORD = extern struct {
-    bKeyDown: BOOL,
-    wRepeatCount: WORD,
-    wVirtualKeyCode: WORD,
-    wVirtualScanCode: WORD,
-    uChar: extern union {
-        UnicodeChar: WCHAR,
-        AsciiChar: u8,
-    },
-    dwControlKeyState: DWORD,
-};
-
-const MOUSE_EVENT_RECORD = extern struct {
-    dwMousePosition: COORD,
-    dwButtonState: DWORD,
-    dwControlKeyState: DWORD,
-    dwEventFlags: DWORD,
-};
-
-const WINDOW_BUFFER_SIZE_RECORD = extern struct {
-    dwSize: COORD,
-};
-
-const MENU_EVENT_RECORD = extern struct {
-    dwCommandId: UINT,
-};
-
-const FOCUS_EVENT_RECORD = extern struct {
-    bSetFocus: BOOL,
-};
-
-const INPUT_RECORD = extern struct {
-    EventType: WORD,
-    Event: extern union {
-        KeyEvent: KEY_EVENT_RECORD,
-        MouseEvent: MOUSE_EVENT_RECORD,
-        WindowBufferSizeEvent: WINDOW_BUFFER_SIZE_RECORD,
-        MenuEvent: MENU_EVENT_RECORD,
-        FocusEvent: FOCUS_EVENT_RECORD,
-    },
-};
-
-extern "kernel32" fn GetStdHandle(nStdHandle: DWORD) callconv(.winapi) HANDLE;
-extern "kernel32" fn GetConsoleMode(hConsoleHandle: HANDLE, lpMode: *DWORD) callconv(.winapi) BOOL;
-extern "kernel32" fn SetConsoleMode(hConsoleHandle: HANDLE, dwMode: DWORD) callconv(.winapi) BOOL;
-extern "kernel32" fn GetConsoleScreenBufferInfo(hConsoleOutput: HANDLE, lpConsoleScreenBufferInfo: *CONSOLE_SCREEN_BUFFER_INFO) callconv(.winapi) BOOL;
-extern "kernel32" fn SetConsoleOutputCP(wCodePageID: UINT) callconv(.winapi) BOOL;
-extern "kernel32" fn SetConsoleCP(wCodePageID: UINT) callconv(.winapi) BOOL;
-extern "kernel32" fn GetNumberOfConsoleInputEvents(hConsoleInput: HANDLE, lpcNumberOfEvents: *DWORD) callconv(.winapi) BOOL;
-extern "kernel32" fn ReadConsoleInputW(hConsoleInput: HANDLE, lpBuffer: [*]INPUT_RECORD, nLength: DWORD, lpNumberOfEventsRead: *DWORD) callconv(.winapi) BOOL;
-extern "kernel32" fn WriteFile(hFile: HANDLE, lpBuffer: LPCVOID, nNumberOfBytesToWrite: DWORD, lpNumberOfBytesWritten: ?*DWORD, lpOverlapped: LPVOID) callconv(.winapi) BOOL;
-pub extern "kernel32" fn Sleep(dwMilliseconds: DWORD) callconv(.winapi) void;
+pub fn sleepMs(ms: u32) void {
+    if (comptime is_windows) {
+        win.Sleep(ms);
+    } else {
+        const ts = std.posix.timespec{
+            .sec = @intCast(ms / 1000),
+            .nsec = @intCast((ms % 1000) * 1_000_000),
+        };
+        _ = std.posix.system.nanosleep(&ts, null);
+    }
+}
 
 pub const KeyCode = enum {
     char,
@@ -186,9 +177,8 @@ pub const GLYPH_ROUND_R: u21 = 0xE0B4; // 
 pub const GLYPH_ROUND_L: u21 = 0xE0B6; // 
 pub const GLYPH_SLANT_L: u21 = 0xE0BA; // 
 pub const GLYPH_SLANT_R: u21 = 0xE0BC; // 
-pub const GLYPH_MUSIC: u21 = 0xF0388; // 󰎈 (fallback friendly if NF v3)
+pub const GLYPH_MUSIC: u21 = 0xF0388; // 󰎈
 pub const GLYPH_PLAY: u21 = 0x25B6; // ▶
-pub const GLYPH_PAUSE: u21 = 0x23F8; // ⏸ (wait: 23F8 can be wide on some terminals, let's use crisp ASCII/NF or 2-bar)
 pub const GLYPH_STOP: u21 = 0x25A0; // ■
 pub const GLYPH_PREV: u21 = 0xF04AE; // 󰒮
 pub const GLYPH_NEXT: u21 = 0xF04AD; // 󰒭
@@ -208,12 +198,25 @@ pub const GLYPH_DISC: u21 = 0xF05EE; // 󰗮
 pub const HBARS = [_]u21{ ' ', 0x258F, 0x258E, 0x258D, 0x258C, 0x258B, 0x258A, 0x2589, 0x2588 }; // ▏▎▍▌▋▊▉█
 pub const VBARS = [_]u21{ ' ', 0x2581, 0x2582, 0x2583, 0x2584, 0x2585, 0x2586, 0x2587, 0x2588 }; // ▁▂▃▄▅▆▇█
 
+const PlatformState = if (is_windows) struct {
+    stdin_handle: win.HANDLE = null,
+    stdout_handle: win.HANDLE = null,
+    orig_in_mode: win.DWORD = 0,
+    orig_out_mode: win.DWORD = 0,
+} else struct {
+    orig_termios: std.posix.termios = undefined,
+    has_termios: bool = false,
+    in_buf: [256]u8 = @splat(0),
+    in_len: usize = 0,
+    last_click_x: u16 = 0xFFFF,
+    last_click_y: u16 = 0xFFFF,
+    last_click_tick: u32 = 0,
+    tick_counter: u32 = 0,
+};
+
 pub const Terminal = struct {
     allocator: std.mem.Allocator,
-    stdin_handle: HANDLE,
-    stdout_handle: HANDLE,
-    orig_in_mode: DWORD = 0,
-    orig_out_mode: DWORD = 0,
+    plat: PlatformState = .{},
     is_tty: bool = false,
     left_mouse_down: bool = false,
 
@@ -225,41 +228,67 @@ pub const Terminal = struct {
     force_full_redraw: bool = true,
 
     pub fn init(allocator: std.mem.Allocator) !Terminal {
-        const stdin_h = GetStdHandle(STD_INPUT_HANDLE);
-        const stdout_h = GetStdHandle(STD_OUTPUT_HANDLE);
+        var t = Terminal{ .allocator = allocator };
 
-        var t = Terminal{
-            .allocator = allocator,
-            .stdin_handle = stdin_h,
-            .stdout_handle = stdout_h,
-        };
+        if (comptime is_windows) {
+            const stdin_h = win.GetStdHandle(win.STD_INPUT_HANDLE);
+            const stdout_h = win.GetStdHandle(win.STD_OUTPUT_HANDLE);
+            t.plat.stdin_handle = stdin_h;
+            t.plat.stdout_handle = stdout_h;
 
-        _ = SetConsoleOutputCP(65001);
-        _ = SetConsoleCP(65001);
+            _ = win.SetConsoleOutputCP(65001);
+            _ = win.SetConsoleCP(65001);
 
-        var in_mode: DWORD = 0;
-        var out_mode: DWORD = 0;
-        const got_in = GetConsoleMode(stdin_h, &in_mode) != 0;
-        const got_out = GetConsoleMode(stdout_h, &out_mode) != 0;
-        t.orig_in_mode = in_mode;
-        t.orig_out_mode = out_mode;
-        t.is_tty = got_in and got_out;
+            var in_mode: win.DWORD = 0;
+            var out_mode: win.DWORD = 0;
+            const got_in = win.GetConsoleMode(stdin_h, &in_mode) != 0;
+            const got_out = win.GetConsoleMode(stdout_h, &out_mode) != 0;
+            t.plat.orig_in_mode = in_mode;
+            t.plat.orig_out_mode = out_mode;
+            t.is_tty = got_in and got_out;
 
-        if (t.is_tty) {
-            const new_in = (in_mode & ~(ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT | ENABLE_QUICK_EDIT_MODE)) |
-                ENABLE_WINDOW_INPUT | ENABLE_MOUSE_INPUT | ENABLE_EXTENDED_FLAGS;
-            _ = SetConsoleMode(stdin_h, new_in);
+            if (t.is_tty) {
+                const new_in = (in_mode & ~(win.ENABLE_ECHO_INPUT | win.ENABLE_LINE_INPUT | win.ENABLE_PROCESSED_INPUT | win.ENABLE_QUICK_EDIT_MODE)) |
+                    win.ENABLE_WINDOW_INPUT | win.ENABLE_MOUSE_INPUT | win.ENABLE_EXTENDED_FLAGS;
+                _ = win.SetConsoleMode(stdin_h, new_in);
 
-            const new_out = out_mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING | DISABLE_NEWLINE_AUTO_WRAP;
-            _ = SetConsoleMode(stdout_h, new_out);
+                const new_out = out_mode | win.ENABLE_PROCESSED_OUTPUT | win.ENABLE_VIRTUAL_TERMINAL_PROCESSING | win.DISABLE_NEWLINE_AUTO_WRAP;
+                _ = win.SetConsoleMode(stdout_h, new_out);
+            }
+        } else {
+            if (std.posix.tcgetattr(0)) |orig| {
+                t.plat.orig_termios = orig;
+                t.plat.has_termios = true;
+                t.is_tty = true;
+
+                var raw = orig;
+                raw.iflag.BRKINT = false;
+                raw.iflag.ICRNL = false;
+                raw.iflag.INPCK = false;
+                raw.iflag.ISTRIP = false;
+                raw.iflag.IXON = false;
+                raw.lflag.ECHO = false;
+                raw.lflag.ICANON = false;
+                raw.lflag.IEXTEN = false;
+                raw.lflag.ISIG = false;
+                raw.cc[@intFromEnum(std.posix.V.MIN)] = 0;
+                raw.cc[@intFromEnum(std.posix.V.TIME)] = 0;
+                std.posix.tcsetattr(0, .NOW, raw) catch {};
+            } else |_| {
+                t.is_tty = false;
+            }
         }
 
         const sz = t.querySize();
         try t.resizeBuffers(sz.w, sz.h);
 
         if (t.is_tty) {
-            // Alternate screen + hide cursor + clear
-            t.writeRaw("\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H");
+            if (comptime is_windows) {
+                t.writeRaw("\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H");
+            } else {
+                // Alt screen + hide cursor + SGR 1006 mouse tracking (click + drag + wheel)
+                t.writeRaw("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[2J\x1b[H");
+            }
         }
 
         return t;
@@ -267,9 +296,16 @@ pub const Terminal = struct {
 
     pub fn deinit(self: *Terminal) void {
         if (self.is_tty) {
-            self.writeRaw("\x1b[0m\x1b[?25h\x1b[?1049l");
-            _ = SetConsoleMode(self.stdin_handle, self.orig_in_mode);
-            _ = SetConsoleMode(self.stdout_handle, self.orig_out_mode);
+            if (comptime is_windows) {
+                self.writeRaw("\x1b[0m\x1b[?25h\x1b[?1049l");
+                _ = win.SetConsoleMode(self.plat.stdin_handle, self.plat.orig_in_mode);
+                _ = win.SetConsoleMode(self.plat.stdout_handle, self.plat.orig_out_mode);
+            } else {
+                self.writeRaw("\x1b[0m\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l");
+                if (self.plat.has_termios) {
+                    std.posix.tcsetattr(0, .NOW, self.plat.orig_termios) catch {};
+                }
+            }
         }
         if (self.front.len > 0) self.allocator.free(self.front);
         if (self.back.len > 0) self.allocator.free(self.back);
@@ -277,13 +313,25 @@ pub const Terminal = struct {
     }
 
     pub fn querySize(self: *Terminal) struct { w: u16, h: u16 } {
-        var csbi: CONSOLE_SCREEN_BUFFER_INFO = undefined;
-        if (GetConsoleScreenBufferInfo(self.stdout_handle, &csbi) != 0) {
-            const w_i = @as(i32, csbi.srWindow.Right) - @as(i32, csbi.srWindow.Left) + 1;
-            const h_i = @as(i32, csbi.srWindow.Bottom) - @as(i32, csbi.srWindow.Top) + 1;
-            const w: u16 = @intCast(std.math.clamp(w_i, 40, 320));
-            const h: u16 = @intCast(std.math.clamp(h_i, 16, 120));
-            return .{ .w = w, .h = h };
+        if (comptime is_windows) {
+            var csbi: win.CONSOLE_SCREEN_BUFFER_INFO = undefined;
+            if (win.GetConsoleScreenBufferInfo(self.plat.stdout_handle, &csbi) != 0) {
+                const w_i = @as(i32, csbi.srWindow.Right) - @as(i32, csbi.srWindow.Left) + 1;
+                const h_i = @as(i32, csbi.srWindow.Bottom) - @as(i32, csbi.srWindow.Top) + 1;
+                const w: u16 = @intCast(std.math.clamp(w_i, 40, 320));
+                const h: u16 = @intCast(std.math.clamp(h_i, 16, 120));
+                return .{ .w = w, .h = h };
+            }
+        } else {
+            var ws: std.posix.winsize = .{ .row = 0, .col = 0, .xpixel = 0, .ypixel = 0 };
+            const tiocgwinsz: usize = if (builtin.os.tag == .macos) 0x40087468 else 0x5413;
+            const rc = std.posix.system.ioctl(1, @intCast(tiocgwinsz), @intFromPtr(&ws));
+            if (std.posix.errno(rc) == .SUCCESS and ws.col > 0 and ws.row > 0) {
+                return .{
+                    .w = std.math.clamp(ws.col, 40, 320),
+                    .h = std.math.clamp(ws.row, 16, 120),
+                };
+            }
         }
         return .{ .w = 120, .h = 36 };
     }
@@ -294,7 +342,7 @@ pub const Terminal = struct {
         const total = @as(usize, w) * @as(usize, h);
         self.front = try self.allocator.alloc(Cell, total);
         self.back = try self.allocator.alloc(Cell, total);
-        @memset(self.front, Cell{ .cp = 0 }); // Force diff on first flush
+        @memset(self.front, Cell{ .cp = 0 });
         @memset(self.back, Cell{});
         self.width = w;
         self.height = h;
@@ -312,21 +360,30 @@ pub const Terminal = struct {
 
     pub fn pollEvent(self: *Terminal) InputEvent {
         if (!self.is_tty) return .none;
-        var count: DWORD = 0;
-        if (GetNumberOfConsoleInputEvents(self.stdin_handle, &count) == 0 or count == 0) {
+        if (comptime is_windows) {
+            return self.pollEventWindows();
+        } else {
+            return self.pollEventPosix();
+        }
+    }
+
+    fn pollEventWindows(self: *Terminal) InputEvent {
+        if (comptime !is_windows) return .none;
+        var count: win.DWORD = 0;
+        if (win.GetNumberOfConsoleInputEvents(self.plat.stdin_handle, &count) == 0 or count == 0) {
             return .none;
         }
 
-        var rec: [1]INPUT_RECORD = undefined;
-        var read_n: DWORD = 0;
+        var rec: [1]win.INPUT_RECORD = undefined;
+        var read_n: win.DWORD = 0;
         while (count > 0) {
-            if (ReadConsoleInputW(self.stdin_handle, &rec, 1, &read_n) == 0 or read_n == 0) {
+            if (win.ReadConsoleInputW(self.plat.stdin_handle, &rec, 1, &read_n) == 0 or read_n == 0) {
                 return .none;
             }
             count -= 1;
 
             switch (rec[0].EventType) {
-                KEY_EVENT_TYPE => {
+                win.KEY_EVENT_TYPE => {
                     const ke = rec[0].Event.KeyEvent;
                     if (ke.bKeyDown == 0) continue;
                     const ctrl = (ke.dwControlKeyState & (0x0004 | 0x0008)) != 0;
@@ -362,12 +419,12 @@ pub const Terminal = struct {
                         .shift = shift,
                     } };
                 },
-                MOUSE_EVENT_TYPE => {
+                win.MOUSE_EVENT_TYPE => {
                     const me = rec[0].Event.MouseEvent;
                     const mx: u16 = if (me.dwMousePosition.X >= 0) @intCast(me.dwMousePosition.X) else 0;
                     const my: u16 = if (me.dwMousePosition.Y >= 0) @intCast(me.dwMousePosition.Y) else 0;
 
-                    if ((me.dwEventFlags & MOUSE_WHEELED) != 0) {
+                    if ((me.dwEventFlags & win.MOUSE_WHEELED) != 0) {
                         const delta: i16 = @bitCast(@as(u16, @truncate(me.dwButtonState >> 16)));
                         return .{ .mouse = .{
                             .kind = if (delta > 0) .wheel_up else .wheel_down,
@@ -375,19 +432,19 @@ pub const Terminal = struct {
                             .y = my,
                         } };
                     }
-                    if ((me.dwEventFlags & DOUBLE_CLICK) != 0 and (me.dwButtonState & 0x01) != 0) {
+                    if ((me.dwEventFlags & win.DOUBLE_CLICK) != 0 and (me.dwButtonState & 0x01) != 0) {
                         self.left_mouse_down = true;
                         return .{ .mouse = .{ .kind = .double_click, .x = mx, .y = my } };
                     }
                     const left_now = (me.dwButtonState & 0x01) != 0;
                     const right_now = (me.dwButtonState & 0x02) != 0;
-                    if (right_now and (me.dwEventFlags & MOUSE_MOVED) == 0) {
+                    if (right_now and (me.dwEventFlags & win.MOUSE_MOVED) == 0) {
                         return .{ .mouse = .{ .kind = .right_down, .x = mx, .y = my } };
                     }
                     if (left_now and !self.left_mouse_down) {
                         self.left_mouse_down = true;
                         return .{ .mouse = .{ .kind = .left_down, .x = mx, .y = my } };
-                    } else if (left_now and self.left_mouse_down and (me.dwEventFlags & MOUSE_MOVED) != 0) {
+                    } else if (left_now and self.left_mouse_down and (me.dwEventFlags & win.MOUSE_MOVED) != 0) {
                         return .{ .mouse = .{ .kind = .left_drag, .x = mx, .y = my } };
                     } else if (!left_now and self.left_mouse_down) {
                         self.left_mouse_down = false;
@@ -395,7 +452,7 @@ pub const Terminal = struct {
                     }
                     continue;
                 },
-                WINDOW_BUFFER_SIZE_EVENT_TYPE => {
+                win.WINDOW_BUFFER_SIZE_EVENT_TYPE => {
                     const sz = self.querySize();
                     return .{ .resize = .{ .w = sz.w, .h = sz.h } };
                 },
@@ -405,15 +462,192 @@ pub const Terminal = struct {
         return .none;
     }
 
+    fn consumePosixBytes(self: *Terminal, n: usize) void {
+        if (comptime is_windows) return;
+        const count = @min(n, self.plat.in_len);
+        const rem = self.plat.in_len - count;
+        if (rem > 0) {
+            std.mem.copyForwards(u8, self.plat.in_buf[0..rem], self.plat.in_buf[count..self.plat.in_len]);
+        }
+        self.plat.in_len = rem;
+    }
+
+    fn pollEventPosix(self: *Terminal) InputEvent {
+        if (comptime is_windows) return .none;
+        self.plat.tick_counter +%= 1;
+
+        // Read any available bytes from stdin without blocking
+        if (self.plat.in_len < self.plat.in_buf.len) {
+            var pfd = [1]std.posix.pollfd{.{ .fd = 0, .events = std.posix.POLL.IN, .revents = 0 }};
+            const ready = std.posix.poll(&pfd, 0) catch 0;
+            if (ready > 0 and (pfd[0].revents & std.posix.POLL.IN) != 0) {
+                const n = std.posix.read(0, self.plat.in_buf[self.plat.in_len..]) catch 0;
+                self.plat.in_len += n;
+            }
+        }
+        if (self.plat.in_len == 0) return .none;
+
+        const buf = self.plat.in_buf[0..self.plat.in_len];
+        const b0 = buf[0];
+
+        // Escape sequence (CSI / SS3 / SGR Mouse)
+        if (b0 == 0x1b) {
+            if (buf.len == 1) {
+                self.consumePosixBytes(1);
+                return .{ .key = .{ .code = .escape } };
+            }
+            if (buf[1] == 'O' and buf.len >= 3) {
+                const k: KeyCode = switch (buf[2]) {
+                    'P' => .f1,
+                    'Q' => .f2,
+                    'R' => .f3,
+                    'S' => .f4,
+                    'H' => .home,
+                    'F' => .end,
+                    else => .unknown,
+                };
+                self.consumePosixBytes(3);
+                return if (k == .unknown) .none else .{ .key = .{ .code = k } };
+            }
+            if (buf[1] == '[') {
+                // SGR 1006 Mouse: \x1b[<btn;col;rowM or m
+                if (buf.len >= 3 and buf[2] == '<') {
+                    var end_i: usize = 3;
+                    while (end_i < buf.len and buf[end_i] != 'M' and buf[end_i] != 'm') : (end_i += 1) {}
+                    if (end_i >= buf.len) {
+                        self.consumePosixBytes(buf.len);
+                        return .none;
+                    }
+                    const is_release = (buf[end_i] == 'm');
+                    const payload = buf[3..end_i];
+                    var parts = std.mem.splitScalar(u8, payload, ';');
+                    const btn = std.fmt.parseInt(u32, parts.next() orelse "0", 10) catch 0;
+                    const col1 = std.fmt.parseInt(u16, parts.next() orelse "1", 10) catch 1;
+                    const row1 = std.fmt.parseInt(u16, parts.next() orelse "1", 10) catch 1;
+                    self.consumePosixBytes(end_i + 1);
+
+                    const mx = col1 -| 1;
+                    const my = row1 -| 1;
+                    if (btn == 64) return .{ .mouse = .{ .kind = .wheel_up, .x = mx, .y = my } };
+                    if (btn == 65) return .{ .mouse = .{ .kind = .wheel_down, .x = mx, .y = my } };
+                    if (is_release) {
+                        self.left_mouse_down = false;
+                        return .{ .mouse = .{ .kind = .left_up, .x = mx, .y = my } };
+                    }
+                    if ((btn & 32) != 0 and (btn & 3) == 0) {
+                        return .{ .mouse = .{ .kind = .left_drag, .x = mx, .y = my } };
+                    }
+                    if ((btn & 3) == 2) {
+                        return .{ .mouse = .{ .kind = .right_down, .x = mx, .y = my } };
+                    }
+                    if ((btn & 3) == 0) {
+                        self.left_mouse_down = true;
+                        const dt = self.plat.tick_counter -% self.plat.last_click_tick;
+                        const is_dbl = (mx == self.plat.last_click_x and my == self.plat.last_click_y and dt < 25);
+                        self.plat.last_click_x = mx;
+                        self.plat.last_click_y = my;
+                        self.plat.last_click_tick = self.plat.tick_counter;
+                        return .{ .mouse = .{ .kind = if (is_dbl) .double_click else .left_down, .x = mx, .y = my } };
+                    }
+                    return .none;
+                }
+
+                // CSI keys: find final byte in 0x40..0x7E
+                var end_i: usize = 2;
+                while (end_i < buf.len and !(buf[end_i] >= 0x40 and buf[end_i] <= 0x7E)) : (end_i += 1) {}
+                if (end_i >= buf.len) {
+                    self.consumePosixBytes(buf.len);
+                    return .none;
+                }
+                const params = buf[2..end_i];
+                const final_b = buf[end_i];
+                const shift = std.mem.indexOf(u8, params, ";2") != null;
+                const ctrl = std.mem.indexOf(u8, params, ";5") != null;
+                self.consumePosixBytes(end_i + 1);
+
+                const k: KeyCode = switch (final_b) {
+                    'A' => .up,
+                    'B' => .down,
+                    'C' => .right,
+                    'D' => .left,
+                    'H' => .home,
+                    'F' => .end,
+                    '~' => blk: {
+                        if (std.mem.eql(u8, params, "1") or std.mem.eql(u8, params, "7")) break :blk .home;
+                        if (std.mem.eql(u8, params, "4") or std.mem.eql(u8, params, "8")) break :blk .end;
+                        if (std.mem.eql(u8, params, "3")) break :blk .delete;
+                        if (std.mem.eql(u8, params, "5")) break :blk .page_up;
+                        if (std.mem.eql(u8, params, "6")) break :blk .page_down;
+                        if (std.mem.eql(u8, params, "11")) break :blk .f1;
+                        if (std.mem.eql(u8, params, "12")) break :blk .f2;
+                        if (std.mem.eql(u8, params, "13")) break :blk .f3;
+                        if (std.mem.eql(u8, params, "14")) break :blk .f4;
+                        if (std.mem.eql(u8, params, "15")) break :blk .f5;
+                        break :blk .unknown;
+                    },
+                    else => .unknown,
+                };
+                return if (k == .unknown) .none else .{ .key = .{ .code = k, .shift = shift, .ctrl = ctrl } };
+            }
+            self.consumePosixBytes(1);
+            return .{ .key = .{ .code = .escape } };
+        }
+
+        // Control & single-byte keys
+        if (b0 == '\r' or b0 == '\n') {
+            self.consumePosixBytes(1);
+            return .{ .key = .{ .code = .enter } };
+        }
+        if (b0 == '\t') {
+            self.consumePosixBytes(1);
+            return .{ .key = .{ .code = .tab } };
+        }
+        if (b0 == 0x7f or b0 == 0x08) {
+            self.consumePosixBytes(1);
+            return .{ .key = .{ .code = .backspace } };
+        }
+        if (b0 >= 1 and b0 <= 26) {
+            self.consumePosixBytes(1);
+            return .{ .key = .{ .code = .char, .ch = @as(u21, b0 + 'a' - 1), .ctrl = true } };
+        }
+
+        // Regular UTF-8 character
+        const seq_len = std.unicode.utf8ByteSequenceLength(b0) catch 1;
+        if (buf.len < seq_len) {
+            self.consumePosixBytes(1);
+            return .none;
+        }
+        const cp = std.unicode.utf8Decode(buf[0..seq_len]) catch @as(u21, b0);
+        const shift = (cp >= 'A' and cp <= 'Z');
+        self.consumePosixBytes(seq_len);
+        return .{ .key = .{ .code = .char, .ch = cp, .shift = shift } };
+    }
+
     pub fn writeRaw(self: *Terminal, bytes: []const u8) void {
         if (bytes.len == 0) return;
-        var written: DWORD = 0;
-        var offset: usize = 0;
-        while (offset < bytes.len) {
-            const chunk = @min(bytes.len - offset, 65536);
-            if (WriteFile(self.stdout_handle, bytes.ptr + offset, @intCast(chunk), &written, null) == 0) break;
-            if (written == 0) break;
-            offset += written;
+        if (comptime is_windows) {
+            var written: win.DWORD = 0;
+            var offset: usize = 0;
+            while (offset < bytes.len) {
+                const chunk = @min(bytes.len - offset, 65536);
+                if (win.WriteFile(self.plat.stdout_handle, bytes.ptr + offset, @intCast(chunk), &written, null) == 0) break;
+                if (written == 0) break;
+                offset += written;
+            }
+        } else {
+            var offset: usize = 0;
+            while (offset < bytes.len) {
+                const rc = std.posix.system.write(1, bytes.ptr + offset, bytes.len - offset);
+                switch (std.posix.errno(rc)) {
+                    .SUCCESS => {
+                        const n: usize = @intCast(rc);
+                        if (n == 0) break;
+                        offset += n;
+                    },
+                    .INTR => continue,
+                    else => break,
+                }
+            }
         }
     }
 
@@ -461,23 +695,20 @@ pub const Terminal = struct {
     pub fn drawBevelBox(self: *Terminal, x: i32, y: i32, w: i32, h: i32, fill_bg: Rgb, hi: Rgb, lo: Rgb) void {
         if (w < 2 or h < 2) return;
         self.fillRect(x, y, w, h, ' ', hi, fill_bg);
-        // Top border
-        self.setCell(x, y, 0x250C, hi, fill_bg, false); // ┌
+        self.setCell(x, y, 0x250C, hi, fill_bg, false);
         var col: i32 = x + 1;
         while (col < x + w - 1) : (col += 1) {
-            self.setCell(col, y, 0x2500, hi, fill_bg, false); // ─
-            self.setCell(col, y + h - 1, 0x2500, lo, fill_bg, false); // ─
+            self.setCell(col, y, 0x2500, hi, fill_bg, false);
+            self.setCell(col, y + h - 1, 0x2500, lo, fill_bg, false);
         }
-        self.setCell(x + w - 1, y, 0x2510, lo, fill_bg, false); // ┐
-        // Sides
+        self.setCell(x + w - 1, y, 0x2510, lo, fill_bg, false);
         var row: i32 = y + 1;
         while (row < y + h - 1) : (row += 1) {
-            self.setCell(x, row, 0x2502, hi, fill_bg, false); // │
-            self.setCell(x + w - 1, row, 0x2502, lo, fill_bg, false); // │
+            self.setCell(x, row, 0x2502, hi, fill_bg, false);
+            self.setCell(x + w - 1, row, 0x2502, lo, fill_bg, false);
         }
-        // Bottom corners
-        self.setCell(x, y + h - 1, 0x2514, hi, fill_bg, false); // └
-        self.setCell(x + w - 1, y + h - 1, 0x2518, lo, fill_bg, false); // ┘
+        self.setCell(x, y + h - 1, 0x2514, hi, fill_bg, false);
+        self.setCell(x + w - 1, y + h - 1, 0x2518, lo, fill_bg, false);
     }
 
     /// Sunken LCD recessed screen (dark top-left, lighter bottom-right)
@@ -551,11 +782,11 @@ pub const Terminal = struct {
             const col_color = theme.vuColor(norm);
             const cell_eighths = std.math.clamp(total_eighths - i * 8, 0, 8);
             if (i == peak_col) {
-                self.setCell(x + i, y, 0x2503, theme.vu_peak, bg, true); // ┃ glowing peak needle
+                self.setCell(x + i, y, 0x2503, theme.vu_peak, bg, true);
             } else if (cell_eighths > 0) {
                 self.setCell(x + i, y, HBARS[@intCast(cell_eighths)], col_color, bg, false);
             } else {
-                self.setCell(x + i, y, 0x2591, theme.vu_off, bg, false); // ░ dim LED segment
+                self.setCell(x + i, y, 0x2591, theme.vu_off, bg, false);
             }
         }
     }
@@ -563,66 +794,18 @@ pub const Terminal = struct {
     /// 3-row retro Winamp LCD block digits (each digit is 3 cols wide)
     pub fn drawBigDigit(self: *Terminal, x: i32, y: i32, ch: u8, fg: Rgb, dim_fg: Rgb, bg: Rgb) void {
         const glyphs = switch (ch) {
-            '0' => [3][3]u21{
-                .{ 0x2588, 0x2580, 0x2588 }, // █▀█
-                .{ 0x2588, ' ', 0x2588 }, // █ █
-                .{ 0x2588, 0x2584, 0x2588 }, // █▄█
-            },
-            '1' => [3][3]u21{
-                .{ ' ', 0x2580, 0x2588 }, //  ▀█
-                .{ ' ', ' ', 0x2588 }, //   █
-                .{ ' ', ' ', 0x2588 }, //   █
-            },
-            '2' => [3][3]u21{
-                .{ 0x2580, 0x2580, 0x2588 }, // ▀▀█
-                .{ 0x2588, 0x2580, 0x2580 }, // █▀▀
-                .{ 0x2588, 0x2584, 0x2584 }, // █▄▄
-            },
-            '3' => [3][3]u21{
-                .{ 0x2580, 0x2580, 0x2588 }, // ▀▀█
-                .{ ' ', 0x2580, 0x2588 }, //  ▀█
-                .{ 0x2584, 0x2584, 0x2588 }, // ▄▄█
-            },
-            '4' => [3][3]u21{
-                .{ 0x2588, ' ', 0x2588 }, // █ █
-                .{ 0x2580, 0x2580, 0x2588 }, // ▀▀█
-                .{ ' ', ' ', 0x2588 }, //   █
-            },
-            '5' => [3][3]u21{
-                .{ 0x2588, 0x2580, 0x2580 }, // █▀▀
-                .{ 0x2580, 0x2580, 0x2588 }, // ▀▀█
-                .{ 0x2584, 0x2584, 0x2588 }, // ▄▄█
-            },
-            '6' => [3][3]u21{
-                .{ 0x2588, 0x2580, 0x2580 }, // █▀▀
-                .{ 0x2588, 0x2580, 0x2588 }, // █▀█
-                .{ 0x2588, 0x2584, 0x2588 }, // █▄█
-            },
-            '7' => [3][3]u21{
-                .{ 0x2580, 0x2580, 0x2588 }, // ▀▀█
-                .{ ' ', ' ', 0x2588 }, //   █
-                .{ ' ', ' ', 0x2588 }, //   █
-            },
-            '8' => [3][3]u21{
-                .{ 0x2588, 0x2580, 0x2588 }, // █▀█
-                .{ 0x2588, 0x2580, 0x2588 }, // █▀█
-                .{ 0x2588, 0x2584, 0x2588 }, // █▄█
-            },
-            '9' => [3][3]u21{
-                .{ 0x2588, 0x2580, 0x2588 }, // █▀█
-                .{ 0x2580, 0x2580, 0x2588 }, // ▀▀█
-                .{ 0x2584, 0x2584, 0x2588 }, // ▄▄█
-            },
-            '-' => [3][3]u21{
-                .{ ' ', ' ', ' ' },
-                .{ 0x2584, 0x2584, ' ' },
-                .{ ' ', ' ', ' ' },
-            },
-            else => [3][3]u21{
-                .{ 0x2588, 0x2580, 0x2588 },
-                .{ 0x2588, ' ', 0x2588 },
-                .{ 0x2588, 0x2584, 0x2588 },
-            },
+            '0' => [3][3]u21{ .{ 0x2588, 0x2580, 0x2588 }, .{ 0x2588, ' ', 0x2588 }, .{ 0x2588, 0x2584, 0x2588 } },
+            '1' => [3][3]u21{ .{ ' ', 0x2580, 0x2588 }, .{ ' ', ' ', 0x2588 }, .{ ' ', ' ', 0x2588 } },
+            '2' => [3][3]u21{ .{ 0x2580, 0x2580, 0x2588 }, .{ 0x2588, 0x2580, 0x2580 }, .{ 0x2588, 0x2584, 0x2584 } },
+            '3' => [3][3]u21{ .{ 0x2580, 0x2580, 0x2588 }, .{ ' ', 0x2580, 0x2588 }, .{ 0x2584, 0x2584, 0x2588 } },
+            '4' => [3][3]u21{ .{ 0x2588, ' ', 0x2588 }, .{ 0x2580, 0x2580, 0x2588 }, .{ ' ', ' ', 0x2588 } },
+            '5' => [3][3]u21{ .{ 0x2588, 0x2580, 0x2580 }, .{ 0x2580, 0x2580, 0x2588 }, .{ 0x2584, 0x2584, 0x2588 } },
+            '6' => [3][3]u21{ .{ 0x2588, 0x2580, 0x2580 }, .{ 0x2588, 0x2580, 0x2588 }, .{ 0x2588, 0x2584, 0x2588 } },
+            '7' => [3][3]u21{ .{ 0x2580, 0x2580, 0x2588 }, .{ ' ', ' ', 0x2588 }, .{ ' ', ' ', 0x2588 } },
+            '8' => [3][3]u21{ .{ 0x2588, 0x2580, 0x2588 }, .{ 0x2588, 0x2580, 0x2588 }, .{ 0x2588, 0x2584, 0x2588 } },
+            '9' => [3][3]u21{ .{ 0x2588, 0x2580, 0x2588 }, .{ 0x2580, 0x2580, 0x2588 }, .{ 0x2584, 0x2584, 0x2588 } },
+            '-' => [3][3]u21{ .{ ' ', ' ', ' ' }, .{ 0x2584, 0x2584, ' ' }, .{ ' ', ' ', ' ' } },
+            else => [3][3]u21{ .{ 0x2588, 0x2580, 0x2588 }, .{ 0x2588, ' ', 0x2588 }, .{ 0x2588, 0x2584, 0x2588 } },
         };
         const use_fg = if (ch == ' ') dim_fg else fg;
         for (0..3) |r| {
@@ -642,7 +825,6 @@ pub const Terminal = struct {
         self.out_buf.clearRetainingCapacity();
         const a = self.allocator;
 
-        // Begin Synchronized Output (prevents tearing/flicker on Windows Terminal, WezTerm, Alacritty, Kitty)
         try self.out_buf.appendSlice(a, "\x1b[?2026h");
 
         var last_fg: ?Rgb = null;
@@ -796,7 +978,7 @@ pub const BrailleCanvas = struct {
                     term.setCell(ox + @as(i32, @intCast(cx)), oy + @as(i32, @intCast(cy)), 0x2800 + @as(u21, b), self.colors[idx], bg, false);
                 } else if (grid_color) |gc| {
                     if (cy == self.cell_h / 2 and (cx % 2 == 0)) {
-                        term.setCell(ox + @as(i32, @intCast(cx)), oy + @as(i32, @intCast(cy)), 0x00B7, gc, bg, false); // · subtle CRT reticle
+                        term.setCell(ox + @as(i32, @intCast(cx)), oy + @as(i32, @intCast(cy)), 0x00B7, gc, bg, false);
                     }
                 }
             }

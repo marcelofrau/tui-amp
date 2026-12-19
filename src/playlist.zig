@@ -1,21 +1,26 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const audio = @import("audio.zig");
 const synth = @import("synth.zig");
 const formats = @import("formats.zig");
 
-// Windows Drive Discovery APIs (kernel32)
-extern "kernel32" fn GetLogicalDrives() callconv(.winapi) u32;
-extern "kernel32" fn GetDriveTypeW(lpRootPathName: [*:0]const u16) callconv(.winapi) u32;
-extern "kernel32" fn GetVolumeInformationW(
-    lpRootPathName: [*:0]const u16,
-    lpVolumeNameBuffer: ?[*]u16,
-    nVolumeNameSize: u32,
-    lpVolumeSerialNumber: ?*u32,
-    lpMaximumComponentLength: ?*u32,
-    lpFileSystemFlags: ?*u32,
-    lpFileSystemNameBuffer: ?[*]u16,
-    nFileSystemNameSize: u32,
-) callconv(.winapi) i32;
+const is_windows = (builtin.os.tag == .windows);
+
+// Windows Drive Discovery APIs (kernel32 — only linked on Windows)
+const win_drives = if (is_windows) struct {
+    extern "kernel32" fn GetLogicalDrives() callconv(.winapi) u32;
+    extern "kernel32" fn GetDriveTypeW(lpRootPathName: [*:0]const u16) callconv(.winapi) u32;
+    extern "kernel32" fn GetVolumeInformationW(
+        lpRootPathName: [*:0]const u16,
+        lpVolumeNameBuffer: ?[*]u16,
+        nVolumeNameSize: u32,
+        lpVolumeSerialNumber: ?*u32,
+        lpMaximumComponentLength: ?*u32,
+        lpFileSystemFlags: ?*u32,
+        lpFileSystemNameBuffer: ?[*]u16,
+        nFileSystemNameSize: u32,
+    ) callconv(.winapi) i32;
+} else struct {};
 
 pub const RepeatMode = enum(u8) {
     off = 0,
@@ -67,27 +72,37 @@ pub fn isSupportedAudio(name: []const u8) bool {
     return formats.isSupported(name);
 }
 
-/// Case-insensitive Windows path prefix check with directory boundary enforcement
+/// Cross-platform path prefix check with directory boundary enforcement
 pub fn pathIsInsideFolder(track_path: []const u8, folder_path: []const u8) bool {
     const clean_f = std.mem.trimEnd(u8, folder_path, "\\/");
-    if (clean_f.len == 0) return false;
+    if (clean_f.len == 0) {
+        // POSIX root "/"
+        return !is_windows and track_path.len > 0 and track_path[0] == '/';
+    }
     if (track_path.len < clean_f.len) return false;
     for (0..clean_f.len) |i| {
-        var a = std.ascii.toLower(track_path[i]);
-        var b = std.ascii.toLower(clean_f[i]);
-        if (a == '/') a = '\\';
-        if (b == '/') b = '\\';
-        if (a != b) return false;
+        if (is_windows) {
+            var a = std.ascii.toLower(track_path[i]);
+            var b = std.ascii.toLower(clean_f[i]);
+            if (a == '/') a = '\\';
+            if (b == '/') b = '\\';
+            if (a != b) return false;
+        } else {
+            if (track_path[i] != clean_f[i]) return false;
+        }
     }
     if (track_path.len == clean_f.len) return true;
     const next_c = track_path[clean_f.len];
     return next_c == '\\' or next_c == '/';
 }
 
-fn isWindowsDriveRoot(p: []const u8) bool {
-    if (p.len == 2 and std.ascii.isAlphabetic(p[0]) and p[1] == ':') return true;
-    if (p.len == 3 and std.ascii.isAlphabetic(p[0]) and p[1] == ':' and (p[2] == '\\' or p[2] == '/')) return true;
-    return false;
+fn isFilesystemRoot(p: []const u8) bool {
+    if (is_windows) {
+        if (p.len == 2 and std.ascii.isAlphabetic(p[0]) and p[1] == ':') return true;
+        if (p.len == 3 and std.ascii.isAlphabetic(p[0]) and p[1] == ':' and (p[2] == '\\' or p[2] == '/')) return true;
+        return false;
+    }
+    return std.mem.eql(u8, p, "/");
 }
 
 pub const Playlist = struct {
@@ -438,7 +453,7 @@ pub const FileBrowser = struct {
         const cwd = if (std.process.currentPath(io, &cwd_buf)) |n|
             try gpa.dupe(u8, cwd_buf[0..n])
         else |_|
-            try gpa.dupe(u8, "C:\\");
+            try gpa.dupe(u8, if (is_windows) "C:\\" else "/");
         var fb = FileBrowser{
             .gpa = gpa,
             .io = io,
@@ -498,12 +513,15 @@ pub const FileBrowser = struct {
         self.scroll = 0;
 
         if (self.in_drives_view) {
-            try self.populateWindowsDrives();
+            try self.populateDriveRoots();
             return;
         }
 
-        const at_root = isWindowsDriveRoot(self.cwd_path);
-        const parent_label = if (at_root) "..  [All Drives / My Computer]" else "..";
+        const at_root = isFilesystemRoot(self.cwd_path);
+        const parent_label = if (at_root)
+            (if (is_windows) "..  [All Drives / My Computer]" else "..  [Drives & Mount Points]")
+        else
+            "..";
         try self.entries.append(self.gpa, .{
             .name = try self.gpa.dupe(u8, parent_label),
             .path_token = try self.gpa.dupe(u8, ".."),
@@ -558,62 +576,91 @@ pub const FileBrowser = struct {
         }
     }
 
-    fn populateWindowsDrives(self: *FileBrowser) !void {
-        const mask = GetLogicalDrives();
-        var letter: u8 = 'A';
-        while (letter <= 'Z') : (letter += 1) {
-            const bit: u32 = @as(u32, 1) << @intCast(letter - 'A');
-            if ((mask & bit) == 0) continue;
+    fn populateDriveRoots(self: *FileBrowser) !void {
+        if (comptime is_windows) {
+            const mask = win_drives.GetLogicalDrives();
+            var letter: u8 = 'A';
+            while (letter <= 'Z') : (letter += 1) {
+                const bit: u32 = @as(u32, 1) << @intCast(letter - 'A');
+                if ((mask & bit) == 0) continue;
 
-            const root_w = [_:0]u16{ letter, ':', '\\' };
-            const dtype = GetDriveTypeW(&root_w);
-            const type_str: []const u8 = switch (dtype) {
-                2 => "Removable",
-                3 => "Local Disk",
-                4 => "Network",
-                5 => "CD/DVD",
-                6 => "RAM Disk",
-                else => "Drive",
-            };
+                const root_w = [_:0]u16{ letter, ':', '\\' };
+                const dtype = win_drives.GetDriveTypeW(&root_w);
+                const type_str: []const u8 = switch (dtype) {
+                    2 => "Removable",
+                    3 => "Local Disk",
+                    4 => "Network",
+                    5 => "CD/DVD",
+                    6 => "RAM Disk",
+                    else => "Drive",
+                };
 
-            var vol_w: [64]u16 = @splat(0);
-            var vol_utf8: [128]u8 = @splat(0);
-            var vol_len: usize = 0;
-            if (GetVolumeInformationW(&root_w, &vol_w, 64, null, null, null, null, 0) != 0) {
-                var wlen: usize = 0;
-                while (wlen < 64 and vol_w[wlen] != 0) : (wlen += 1) {}
-                if (wlen > 0) {
-                    vol_len = std.unicode.wtf16LeToWtf8(&vol_utf8, vol_w[0..wlen]);
+                var vol_w: [64]u16 = @splat(0);
+                var vol_utf8: [128]u8 = @splat(0);
+                var vol_len: usize = 0;
+                if (win_drives.GetVolumeInformationW(&root_w, &vol_w, 64, null, null, null, null, 0) != 0) {
+                    var wlen: usize = 0;
+                    while (wlen < 64 and vol_w[wlen] != 0) : (wlen += 1) {}
+                    if (wlen > 0) {
+                        vol_len = std.unicode.wtf16LeToWtf8(&vol_utf8, vol_w[0..wlen]);
+                    }
                 }
+
+                var root_buf: [4]u8 = .{ letter, ':', '\\', 0 };
+                const root_slice = root_buf[0..3];
+
+                var label_buf: [160]u8 = undefined;
+                const display = if (vol_len > 0)
+                    (std.fmt.bufPrint(&label_buf, "{s}  [{s}] ({s})", .{ root_slice, vol_utf8[0..vol_len], type_str }) catch root_slice)
+                else
+                    (std.fmt.bufPrint(&label_buf, "{s}  ({s})", .{ root_slice, type_str }) catch root_slice);
+
+                try self.entries.append(self.gpa, .{
+                    .name = try self.gpa.dupe(u8, display),
+                    .path_token = try self.gpa.dupe(u8, root_slice),
+                    .kind = .drive,
+                });
             }
-
-            var root_buf: [4]u8 = .{ letter, ':', '\\', 0 };
-            const root_slice = root_buf[0..3];
-
-            var label_buf: [160]u8 = undefined;
-            const display = if (vol_len > 0)
-                (std.fmt.bufPrint(&label_buf, "{s}  [{s}] ({s})", .{ root_slice, vol_utf8[0..vol_len], type_str }) catch root_slice)
-            else
-                (std.fmt.bufPrint(&label_buf, "{s}  ({s})", .{ root_slice, type_str }) catch root_slice);
-
+        } else {
+            // Linux / macOS: Root filesystem + mounted volumes (/Volumes, /mnt, /media, /home, /Users)
             try self.entries.append(self.gpa, .{
-                .name = try self.gpa.dupe(u8, display),
-                .path_token = try self.gpa.dupe(u8, root_slice),
+                .name = try self.gpa.dupe(u8, "/  [Root Filesystem]"),
+                .path_token = try self.gpa.dupe(u8, "/"),
                 .kind = .drive,
             });
+            const mount_parents = if (builtin.os.tag == .macos)
+                [_][]const u8{ "/Volumes", "/Users" }
+            else
+                [_][]const u8{ "/home", "/mnt", "/media", "/run/media" };
+
+            for (mount_parents) |mp| {
+                var dir = std.Io.Dir.cwd().openDir(self.io, mp, .{ .iterate = true }) catch continue;
+                defer dir.close(self.io);
+                var it = dir.iterate();
+                while (it.next(self.io) catch null) |entry| {
+                    if (entry.kind != .directory or entry.name.len == 0 or entry.name[0] == '.') continue;
+                    const full = try std.fs.path.join(self.gpa, &.{ mp, entry.name });
+                    var lbl_buf: [192]u8 = undefined;
+                    const lbl = std.fmt.bufPrint(&lbl_buf, "{s}  ({s})", .{ full, entry.name }) catch full;
+                    try self.entries.append(self.gpa, .{
+                        .name = try self.gpa.dupe(u8, lbl),
+                        .path_token = full,
+                        .kind = .drive,
+                    });
+                }
+            }
         }
     }
 
     pub fn goParent(self: *FileBrowser) !void {
         if (self.in_drives_view) return;
-        if (isWindowsDriveRoot(self.cwd_path)) {
+        if (isFilesystemRoot(self.cwd_path)) {
             self.in_drives_view = true;
             try self.refresh();
             return;
         }
         if (std.fs.path.dirname(self.cwd_path)) |parent| {
-            // Ensure drive root keeps trailing backslash ("H:\")
-            const need_slash = (parent.len == 2 and parent[1] == ':');
+            const need_slash = is_windows and (parent.len == 2 and parent[1] == ':');
             const dup = if (need_slash)
                 try std.fmt.allocPrint(self.gpa, "{s}\\", .{parent})
             else

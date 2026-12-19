@@ -8,7 +8,7 @@
 
 [![Language: Zig](https://img.shields.io/badge/Zig-0.17.1-F7A41D?style=for-the-badge&logo=zig&logoColor=white)](https://ziglang.org/)
 [![Decoder: FFmpeg](https://img.shields.io/badge/FFmpeg-Universal_Audio_%2B_Trackers-007808?style=for-the-badge&logo=ffmpeg&logoColor=white)](https://ffmpeg.org/)
-[![Audio: WinMM](https://img.shields.io/badge/Windows-WinMM_Low--Latency-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://learn.microsoft.com/en-us/windows/win32/multimedia/waveform-audio)
+[![Platforms](https://img.shields.io/badge/Platforms-Windows_%7C_Linux_%7C_macOS-0078D6?style=for-the-badge)](#requirements)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue?style=for-the-badge&logo=gnu&logoColor=white)](LICENSE)
 [![FPS: 60](https://img.shields.io/badge/Render-60_FPS_TrueColor-00E5FF?style=for-the-badge)](#visualizers--vu-bridge)
 
@@ -97,34 +97,44 @@ Launch `tui-amp` with zero arguments (or press `D`) to play **12 original multi-
 
 ## Requirements
 
-- **OS**: Windows 10 / 11 (uses native `winmm` + `kernel32` Console API)
-- **Terminal**: Any TrueColor VT terminal with a **Nerd Font** (Windows Terminal, WezTerm, Alacritty, Kitty, etc.)
+- **Platforms**: **Windows 10/11**, **Linux** (`x86_64` & `aarch64`), and **macOS** (Intel & Apple Silicon)
+  - **Windows**: Native `winmm` (`waveOut`) low-latency audio + `kernel32` Console API (mouse + keyboard + multi-drive browser)
+  - **Linux**: Native VT100 + SGR 1006 mouse + `PipeWire` (`pw-cat`) / `PulseAudio` (`paplay`) / `ALSA` (`aplay`) / `ffplay`
+  - **macOS**: Native VT100 + SGR 1006 mouse + `CoreAudio` via `ffplay` (`brew install ffmpeg`) or `SoX` (`play`)
+- **Terminal**: Any TrueColor VT terminal with a **Nerd Font** (Windows Terminal, WezTerm, Alacritty, Kitty, Ghostty, iTerm2, GNOME Terminal, Konsole)
 - **Build**: [Zig 0.17.0+](https://ziglang.org/download/)
 - **Runtime (optional for external files)**:
   - `ffmpeg` and `ffprobe` in `PATH` (full build with `libopenmpt` + `libgme` unlocks modern/legacy audio, 45+ trackers, and NES/SNES/GB/Mega Drive/PCE/MSX/ZX/Atari)
-  - Optional: `vgmstream-cli` (`scoop install vgmstream`) for 500+ PlayStation/Nintendo/Sega/Xbox/Wwise/FMOD console streams
+  - Optional: `vgmstream-cli` (`scoop install vgmstream` on Windows, or from [vgmstream releases](https://github.com/vgmstream/vgmstream/releases)) for 500+ PlayStation/Nintendo/Sega/Xbox/Wwise/FMOD console streams
   - Optional: `zxtune123`, `sidplayfp`, or `timidity` in `PATH` for emulated CPU console rips (`.psf`/`.usf`/`.gsf`/`.2sf`/`.ssf`), C64 `.sid`, AdLib OPL2 `.rad`/`.a2m`, and `.mid`
 
 ---
 
 ## Build & Run
 
-```powershell
+```bash
 # Clone the repository
 git clone https://github.com/marcelofrau/tui-amp.git
 cd tui-amp
 
-# Build optimized native executable
+# Build optimized native executable for your OS (Windows / Linux / macOS)
 zig build -Doptimize=ReleaseFast
 
-# Launch straight into the 12-track built-in FM/Tracker demo collection
-.\zig-out\bin\tui-amp.exe
+# Cross-compile for any platform from any OS!
+zig build -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseFast
+zig build -Dtarget=x86_64-linux-musl  -Doptimize=ReleaseFast
+zig build -Dtarget=aarch64-linux-musl -Doptimize=ReleaseFast
+zig build -Dtarget=x86_64-macos       -Doptimize=ReleaseFast
+zig build -Dtarget=aarch64-macos      -Doptimize=ReleaseFast
+
+# Run (resumes last Winamp session & playlist, or plays 12 built-in FM/Tracker tracks on first launch)
+./zig-out/bin/tui-amp
 
 # Or pass music files / folders directly
-.\zig-out\bin\tui-amp.exe "C:\Users\you\Music"
-.\zig-out\bin\tui-amp.exe track.flac chiptune.xm
+./zig-out/bin/tui-amp ~/Music
+./zig-out/bin/tui-amp track.flac chiptune.xm game.spc
 
-# Run unit & integration tests (FFT, Biquad EQ, FM Synth, Multi-Drive, full UI render)
+# Run unit & integration tests
 zig build test
 ```
 
@@ -172,14 +182,14 @@ tui-amp/
 │   └── build_wsz.py    # Procedural pixel-art generator for TUI-AMP.wsz
 └── src/
     ├── main.zig        # Entry point, CLI args, 60 FPS event loop, mouse & key routing
-    ├── term.zig        # Windows Console VT100 + ReadConsoleInputW mouse/key + Diff Screen + Braille 2x4
-    ├── themes.zig      # 5 retro TrueColor palettes & continuous VU gradients
+    ├── term.zig        # Cross-platform VT100 + Win32/POSIX SGR Mouse + Diff Screen + Braille 2x4
+    ├── themes.zig      # 6 retro TrueColor palettes & continuous VU gradients
     ├── dsp.zig         # 10-band stereo biquad EQ, Radix-2 FFT, VU/Peak-Hold, Phase & Tracker analyzer
     ├── synth.zig       # Pure-Zig 8-channel OPL2 / RAD / FT2 FM synthesizer (12 tracks)
-    ├── audio.zig       # Native Windows WinMM quad-buffered audio thread + FFmpeg/FFprobe pipeline
-    ├── config.zig      # Persistent Winamp-style config.ini & playlist.m3u8 storage
+    ├── audio.zig       # Cross-platform audio (WinMM / PipeWire / Pulse / ALSA / macOS) + Multi-backend decoders
+    ├── config.zig      # Persistent Winamp-style config.ini & playlist.m3u8 (%APPDATA% / XDG / macOS App Support)
     ├── formats.zig     # Universal 165+ format registry & platform badges (Modern/Trackers/Consoles)
-    ├── playlist.zig    # Playlist manager, recursive folder scanner, Windows multi-drive file browser
+    ├── playlist.zig    # Playlist manager, recursive folder scanner, multi-drive / mount browser
     └── ui.zig          # Winamp + AdTracker II layout renderer, hit-testing, Browser, Help & About modals
 ```
 

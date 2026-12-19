@@ -204,7 +204,7 @@ pub fn main(init: std.process.Init) !void {
         try term.flush();
 
         const sleep_ms: u32 = if (settings.fps_cap <= 35) 33 else if (settings.fps_cap >= 100) 8 else 16;
-        term_mod.Sleep(sleep_ms);
+        term_mod.sleepMs(sleep_ms);
     }
 }
 
@@ -1159,8 +1159,6 @@ test "synth, dsp analyzer, and full UI render across all visualizers and themes"
 
     var term = term_mod.Terminal{
         .allocator = gpa,
-        .stdin_handle = null,
-        .stdout_handle = null,
         .is_tty = false,
     };
     defer term.deinit();
