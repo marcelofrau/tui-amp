@@ -1,0 +1,20 @@
+# Zig build artifacts and cache
+.zig-cache/
+zig-cache/
+zig-out/
+
+# Compiled binaries and debug symbols
+*.exe
+*.dll
+*.lib
+*.obj
+*.o
+*.pdb
+*.ilk
+
+# Editor / OS clutter
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

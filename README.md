@@ -1,0 +1,156 @@
+<div align="center">
+
+<img src="social-preview.png" alt="TUI-AMP — Winamp + AdTracker II / RAD Terminal Music Player in Zig" width="100%" />
+
+# TUI-AMP
+
+### *Winamp 2.9x meets AdTracker II / RAD Player — right inside your terminal.*
+
+[![Language: Zig](https://img.shields.io/badge/Zig-0.17.1-F7A41D?style=for-the-badge&logo=zig&logoColor=white)](https://ziglang.org/)
+[![Decoder: FFmpeg](https://img.shields.io/badge/FFmpeg-Universal_Audio_%2B_Trackers-007808?style=for-the-badge&logo=ffmpeg&logoColor=white)](https://ffmpeg.org/)
+[![Audio: WinMM](https://img.shields.io/badge/Windows-WinMM_Low--Latency-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://learn.microsoft.com/en-us/windows/win32/multimedia/waveform-audio)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue?style=for-the-badge&logo=gnu&logoColor=white)](LICENSE)
+[![FPS: 60](https://img.shields.io/badge/Render-60_FPS_TrueColor-00E5FF?style=for-the-badge)](#visualizers--vu-bridge)
+
+*"It really whips the terminal's llama!"*
+
+</div>
+
+---
+
+**TUI-AMP** is a high-craft, 60 FPS TrueColor terminal music player written from scratch in **Zig**, fusing the iconic metallic hardware rack of **Winamp 2.9x Classic** with the unmistakable DOS phosphor aesthetics of **AdTracker II**, **RAD Player**, and **FastTracker II**.
+
+Designed for modern terminals with **Nerd Fonts**, **Powerline** glyphs, 24-bit RGB, and **2×4 Unicode Braille** sub-pixel graphics — complete with real-time DSP (10-band graphic EQ + Radix-2 FFT), native low-latency Windows audio, universal FFmpeg decoding (including `.mod`/`.xm`/`.s3m`/`.it`/`.vgm`/`.nsf`/`.spc` trackers), full mouse support, and a **built-in 12-track 8-channel OPL2 / RAD / Chiptune FM synthesizer** so it plays music straight out of the box.
+
+---
+
+## Highlights
+
+### Winamp 2.9x Classic Main Deck
+- 3D beveled metallic chassis with Powerline chevron pills (` `), titlebar grip stripes, and classic `O A I D V` clutter bar
+- **Giant 3-row glowing 7-segment LCD timer** (click the LCD to toggle elapsed / remaining time)
+- Smooth-scrolling Winamp track marquee, `kbps` / `kHz` / codec badges, and illuminated `MONO` / `STEREO` LEDs
+- Draggable tactile **Volume**, **Stereo Balance (L/R)**, and **Seek** rails + full beveled transport buttons
+
+### Visualizers & VU Bridge
+- **Studio Dual Stereo VU Meters (L & R)** with 1/8th-block sub-character precision (`▏▎▍▌▋▊▉█`), dB ruler (`-48 .. 0 dB`), floating **Peak-Hold LEDs**, and a real-time **Stereo Phase Correlation Meter (`-1 .. +1`)**
+- **4 Live Visualizer Modes** (switch with `V` or `1`–`4`):
+  1. **`[1]` Winamp FFT** — 32-band logarithmic Radix-2 Cooley-Tukey FFT spectrum with classic green→lime→amber→red gradient and gravity-falling peak caps
+  2. **`[2]` AdTracker II / RAD Matrix** — 8-channel live tracker view with per-channel LEDs, horizontal channel VU meters, musical pitch detection (`C-4`, `F#3`, `A-5`), hex volume levels, and a scrolling live pattern grid
+  3. **`[3]` CRT Scope + X/Y Vectorscope** — Zero-crossing triggered dual-trace stereo oscilloscope + stereo Lissajous vectorscope drawn in 2×4 Braille dots (`⣿`)
+  4. **`[4]` Phosphor Waterfall** — Scrolling 2D TrueColor frequency-time spectrogram
+
+### Real-Time 10-Band Graphic Equalizer (Pure Zig DSP)
+- Stereo RBJ peaking biquad filters (`60Hz`, `170Hz`, `310Hz`, `600Hz`, `1K`, `3K`, `6K`, `12K`, `14K`, `16K`) + `Preamp` (`-12dB .. +12dB`)
+- Live mathematical frequency-response curve rendered in Braille dots
+- **10 Built-in Presets**: `Flat`, `Winamp Rock`, `Bass Boost`, `Techno / FM`, `Chiptune`, `Club`, `Classical`, `Jazz`, `Vocal`, `Full Bass & Treble`
+
+### Multi-Drive Windows File Browser & Winamp Playlist
+- **Full Windows Multi-Drive Support**: detects every mounted drive (`C:\`, `D:\`, `H:\`, network shares, removable drives) with volume labels and drive types via `GetLogicalDrives` / `GetVolumeInformationW`
+- **Winamp-style Folder Management**: recursively **Add Folder (`A`)** without duplicates, **Remove Folder (`R` in browser / `Shift+D` or `-DIR` in playlist)**, queue items with `Space`, and manage tracks with `+ADD`, `-REM`, `-DIR`, `CLR`, and `+12 DEMO`
+
+### 5 Curated Retro Themes (`T`)
+| # | Theme | Aesthetic |
+|---|---|---|
+| 1 | **Winamp Classic 2.9x** | Metallic blue-slate chassis, jet-black LCD, phosphor green LEDs |
+| 2 | **AdTracker II (DOS OPL2)** | Classic IBM VGA deep cobalt blue, electric cyan & DOS yellow |
+| 3 | **RAD Player Amber CRT** | Warm vintage obsidian & glowing amber phosphor monitor |
+| 4 | **Neon Synthwave Rack** | Deep indigo, hot magenta & laser cyan outrun deck |
+| 5 | **P31 Phosphor Scope** | Monochrome emerald Tektronix CRT oscilloscope |
+
+### Built-in 12-Track FM / OPL2 / Chiptune Collection
+Launch `tui-amp` with zero arguments (or press `D`) to play **12 original multi-section tracks** synthesized live at 44.1kHz stereo by the built-in 8-channel FM/Chiptune engine:
+
+| RAD / Synthwave FM | AdLib / OPL2 DOS Tracker | FastTracker II / MOD Chiptune |
+|---|---|---|
+| `Neon Highway (RAD FM)` — 128 BPM | `AdLib Midnight (OPL2)` — 114 BPM | `Keygen Cascade (FT2)` — 142 BPM |
+| `Outrun Sunset (RAD FM)` — 118 BPM | `SoundBlaster Lounge (A2M)` — 104 BPM | `Cracktro Starlight (XM)` — 148 BPM |
+| `Laser Grid 1989 (RAD FM)` — 132 BPM | `Dungeon of OPL2 (A2M)` — 122 BPM | `8-Bit Boss Rush (MOD)` — 154 BPM |
+| `Turbo Drift (RAD FM)` — 136 BPM | `CyberDOS 6.22 (A2M)` — 126 BPM | `Amiga Raindrops (MOD)` — 112 BPM |
+
+---
+
+## Requirements
+
+- **OS**: Windows 10 / 11 (uses native `winmm` + `kernel32` Console API)
+- **Terminal**: Any TrueColor VT terminal with a **Nerd Font** (Windows Terminal, WezTerm, Alacritty, Kitty, etc.)
+- **Build**: [Zig 0.17.0+](https://ziglang.org/download/)
+- **Runtime (optional for external files)**: `ffmpeg` and `ffprobe` in `PATH` (supports MP3, FLAC, WAV, OGG, OPUS, M4A, AAC, WMA, plus tracker/chiptune formats `.mod`, `.xm`, `.s3m`, `.it`, `.vgm`, `.nsf`, `.spc` when built with `libopenmpt`/`libgme`)
+
+---
+
+## Build & Run
+
+```powershell
+# Clone the repository
+git clone https://github.com/marcelofrau/tui-amp.git
+cd tui-amp
+
+# Build optimized native executable
+zig build -Doptimize=ReleaseFast
+
+# Launch straight into the 12-track built-in FM/Tracker demo collection
+.\zig-out\bin\tui-amp.exe
+
+# Or pass music files / folders directly
+.\zig-out\bin\tui-amp.exe "C:\Users\you\Music"
+.\zig-out\bin\tui-amp.exe track.flac chiptune.xm
+
+# Run unit & integration tests (FFT, Biquad EQ, FM Synth, Multi-Drive, full UI render)
+zig build test
+```
+
+---
+
+## Controls (Keyboard & Mouse)
+
+| Key / Input | Action |
+|---|---|
+| `Space` / `X` / `C` | Play / Pause |
+| `S` | Stop |
+| `Z` / `B` or `<` / `>` | Previous / Next Track |
+| `←` / `→` | Seek `-5s` / `+5s` (or select EQ band when EQ focused) |
+| `↑` / `↓` (or `J` / `K`) | Navigate Playlist (or adjust EQ dB when EQ focused) |
+| `+` / `-` / `M` | Volume Up / Down / Mute |
+| `[` / `]` | Stereo Balance Left / Right |
+| `V` or `1` `2` `3` `4` | Switch Visualizer (`Winamp FFT`, `AdTracker II`, `CRT Scope`, `Waterfall`) |
+| `T` | Cycle 5 Retro Themes |
+| `E` / `P` | Toggle 10-Band EQ / Cycle EQ Presets |
+| `Tab` | Switch Focus between Playlist & 10-Band EQ Faders |
+| `R` / `F` | Cycle Repeat (`OFF` / `ALL` / `ONE`) / Toggle Shuffle |
+| `O` / `L` | Open Multi-Drive File Browser (`G`: Drives, `A`: +Add Dir, `R`: -Rem Dir, `Space`: Queue) |
+| `Del` / `Shift+D` / `Shift+C` | Remove Track / Remove Entire Folder (`-DIR`) / Clear Playlist |
+| `D` | Load 12 Built-in FM/OPL2/Chiptune Demo Tracks |
+| `I` / `F2` | Open **About TUI-AMP** window |
+| `?` / `F1` | Toggle Keyboard & Mouse Help Overlay |
+| `Q` / `Esc` | Quit |
+| **Mouse** | Click any button, drag Volume / Balance / Seek / EQ faders, scroll & double-click Playlist/Browser |
+
+---
+
+## Project Architecture
+
+```text
+tui-amp/
+├── build.zig           # Zig 0.17 build graph (links winmm + kernel32)
+├── build.zig.zon       # Package manifest
+├── LICENSE             # GNU General Public License v3.0
+├── social-preview.png  # GitHub social preview & README banner
+└── src/
+    ├── main.zig        # Entry point, CLI args, 60 FPS event loop, mouse & key routing
+    ├── term.zig        # Windows Console VT100 + ReadConsoleInputW mouse/key + Diff Screen + Braille 2x4
+    ├── themes.zig      # 5 retro TrueColor palettes & continuous VU gradients
+    ├── dsp.zig         # 10-band stereo biquad EQ, Radix-2 FFT, VU/Peak-Hold, Phase & Tracker analyzer
+    ├── synth.zig       # Pure-Zig 8-channel OPL2 / RAD / FT2 FM synthesizer (12 tracks)
+    ├── audio.zig       # Native Windows WinMM quad-buffered audio thread + FFmpeg/FFprobe pipeline
+    ├── playlist.zig    # Playlist manager, recursive folder scanner, Windows multi-drive file browser
+    └── ui.zig          # Winamp + AdTracker II layout renderer, hit-testing, Browser, Help & About modals
+```
+
+---
+
+## Author & License
+
+Created by **Marcelo Frau** ([@marcelofrau](https://github.com/marcelofrau)).
+
+Licensed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE) for full details.
