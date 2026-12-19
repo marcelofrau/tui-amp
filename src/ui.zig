@@ -1296,7 +1296,7 @@ fn drawHelpModal(term: *Terminal, th: *const Theme, w: i32, h: i32) void {
         "",
         "  VISUALIZERS, TRACKER & THEMES",
         "    V or 1 / 2 / 3 / 4   Switch Vis (Winamp FFT, AdTracker, Scope, Waterfall)",
-        "    T                    Cycle 5 Skins (Winamp, AdTracker II, RAD, Synth, P31)",
+        "    T                    Cycle 6 Skins (Gunmetal, Winamp, AdTracker, RAD, Synth, P31)",
         "    E / P                Toggle 10-Band EQ / Cycle EQ Presets",
         "    Tab                  Switch focus between Playlist & 10-Band EQ Faders",
         "",

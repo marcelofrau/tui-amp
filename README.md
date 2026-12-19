@@ -62,14 +62,22 @@ TUI-AMP automatically routes each file to the best available decoder (**FFmpeg**
 | **32-bit / 64-bit / Modern Consoles** | **PS1** (`.xa/.str/.vag/.vb/.spu`), **PS2/PS3/PSP/Vita** (`.svag/.ads/.ss2/.vpk/.msf/.xvag/.at3/.at9`), **GameCube/Wii/Wii U/3DS/Switch** (`.brstm/.bfstm/.bcstm/.bwstm/.bwav/.dsp/.hps/.ast/.rsd/.idsp/.mca`), **Dreamcast/CRI** (`.adx/.ahx/.aix/.dcstr`), **Xbox** (`.xwb/.xwma`), **Wwise/FMOD** (`.wem/.fsb/.bank`) | `vgmstream-cli` / `FFmpeg` |
 | **Emulated CPU Console Rips & Retro** | **PS1** (`.psf/.minipsf`), **PS2** (`.psf2`), **N64** (`.usf/.miniusf`), **GBA** (`.gsf`), **NDS** (`.2sf`), **Saturn** (`.ssf`), **Dreamcast** (`.minidsf`), **C64** (`.sid`), **AdLib OPL2** (`.rad/.a2m/.dro/.hsc/.d00/.cmf/.rol`), **Amiga/ST/ZX** (`.hvl/.tfmx/.ym/.sndh/.pt3/.vtx`), **MIDI** (`.mid/.midi`) | `zxtune123` / `sidplayfp` / `timidity` |
 
-### 5 Curated Retro Themes (`T`)
+### 6 Curated Retro Themes (`T`)
 | # | Theme | Aesthetic |
 |---|---|---|
-| 1 | **Winamp Classic 2.9x** | Metallic blue-slate chassis, jet-black LCD, phosphor green LEDs |
-| 2 | **AdTracker II (DOS OPL2)** | Classic IBM VGA deep cobalt blue, electric cyan & DOS yellow |
-| 3 | **RAD Player Amber CRT** | Warm vintage obsidian & glowing amber phosphor monitor |
-| 4 | **Neon Synthwave Rack** | Deep indigo, hot magenta & laser cyan outrun deck |
-| 5 | **P31 Phosphor Scope** | Monochrome emerald Tektronix CRT oscilloscope |
+| 1 | **TUI-AMP Gunmetal (Preview)** | Brushed gunmetal steel, CRT obsidian, phosphor emerald & electric cyan (matches `social-preview.png` & `TUI-AMP.wsz`) |
+| 2 | **Winamp Classic 2.9x** | Metallic blue-slate chassis, jet-black LCD, phosphor green LEDs |
+| 3 | **AdTracker II (DOS OPL2)** | Classic IBM VGA deep cobalt blue, electric cyan & DOS yellow |
+| 4 | **RAD Player Amber CRT** | Warm vintage obsidian & glowing amber phosphor monitor |
+| 5 | **Neon Synthwave Rack** | Deep indigo, hot magenta & laser cyan outrun deck |
+| 6 | **P31 Phosphor Scope** | Monochrome emerald Tektronix CRT oscilloscope |
+
+### Bonus: Official Winamp 2.x Classic Skin (`TUI-AMP.wsz`)
+Want the exact brushed-gunmetal **TUI-AMP** hardware aesthetic on desktop **Winamp 2.x/5.x**, **WACUP**, **Webamp** (`webamp.org`), **Audacious**, or **QMMP**? Download [`winamp-skin/TUI-AMP.wsz`](winamp-skin/TUI-AMP.wsz) (also attached to GitHub Releases) and drop it into your Winamp Skins folder!
+
+<div align="center">
+  <img src="winamp-skin/preview.png" alt="TUI-AMP.wsz Classic Winamp 2.x Skin Preview" width="420" />
+</div>
 
 ### Built-in 12-Track FM / OPL2 / Chiptune Collection
 Launch `tui-amp` with zero arguments (or press `D`) to play **12 original multi-section tracks** synthesized live at 44.1kHz stereo by the built-in 8-channel FM/Chiptune engine:
@@ -131,7 +139,7 @@ zig build test
 | `+` / `-` / `M` | Volume Up / Down / Mute |
 | `[` / `]` | Stereo Balance Left / Right |
 | `V` or `1` `2` `3` `4` | Switch Visualizer (`Winamp FFT`, `AdTracker II`, `CRT Scope`, `Waterfall`) |
-| `T` | Cycle 5 Retro Themes |
+| `T` | Cycle 6 Retro Themes |
 | `E` / `P` | Toggle 10-Band EQ / Cycle EQ Presets |
 | `Tab` | Switch Focus between Playlist & 10-Band EQ Faders |
 | `R` / `F` | Cycle Repeat (`OFF` / `ALL` / `ONE`) / Toggle Shuffle |
@@ -153,6 +161,10 @@ tui-amp/
 ├── build.zig.zon       # Package manifest
 ├── LICENSE             # GNU General Public License v3.0
 ├── social-preview.png  # GitHub social preview & README banner
+├── winamp-skin/
+│   ├── TUI-AMP.wsz     # Pixel-accurate Winamp 2.x / WACUP / Webamp classic skin
+│   ├── preview.png     # Assembled skin preview (Main + EQ + Playlist)
+│   └── build_wsz.py    # Procedural pixel-art generator for TUI-AMP.wsz
 └── src/
     ├── main.zig        # Entry point, CLI args, 60 FPS event loop, mouse & key routing
     ├── term.zig        # Windows Console VT100 + ReadConsoleInputW mouse/key + Diff Screen + Braille 2x4

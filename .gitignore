@@ -12,6 +12,9 @@ zig-out/
 *.pdb
 *.ilk
 
+# Generated intermediate BMP folder for Winamp .wsz skin builder
+winamp-skin/src_bmps/
+
 # Editor / OS clutter
 .vscode/
 .idea/

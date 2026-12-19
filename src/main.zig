@@ -51,7 +51,7 @@ pub fn main(init: std.process.Init) !void {
             \\
             \\Controls:
             \\  Space / X / C  Play/Pause     Z / B         Prev/Next
-            \\  V / 1..4       Visualizers    T             Cycle 5 Retro Themes
+            \\  V / 1..4       Visualizers    T             Cycle 6 Retro Themes
             \\  E / P          EQ On/Preset   Tab           Focus EQ / Playlist
             \\  O              File Browser   D             Load OPL2/RAD Demo Synth
             \\  ?              Help Overlay   Q             Quit
