@@ -45,6 +45,10 @@ Designed for modern terminals with **Nerd Fonts**, **Powerline** glyphs, 24-bit 
 - Live mathematical frequency-response curve rendered in Braille dots
 - **10 Built-in Presets**: `Flat`, `Winamp Rock`, `Bass Boost`, `Techno / FM`, `Chiptune`, `Club`, `Classical`, `Jazz`, `Vocal`, `Full Bass & Treble`
 
+### Persistent State, M3U8 Playlist & Preferences (`Ctrl+P` / `F4`)
+- **True Winamp Session Resume**: automatically saves your theme, visualizer, volume, balance, 10-band EQ curve/preset, shuffle/repeat, last browsed folder, last track & playback position (`%APPDATA%\tui-amp\config.ini`), and playlist (`%APPDATA%\tui-amp\playlist.m3u8`). Launch `tui-amp.exe` with no arguments to pick up right where you left off!
+- **Interactive Preferences Window (`Ctrl+P` / `F4` / `G` / ` CFG`)**: live-edit 15 settings (auto-resume, remember position/playlist, seek step, marquee speed, VU peak-hold, 30/60/120 FPS cap, theme, visualizer, EQ, panels) with instant save & reset defaults.
+
 ### Multi-Drive Windows File Browser & Winamp Playlist
 - **Full Windows Multi-Drive Support**: detects every mounted drive (`C:\`, `D:\`, `H:\`, network shares, removable drives) with volume labels and drive types via `GetLogicalDrives` / `GetVolumeInformationW`
 - **Winamp-style Folder Management**: recursively **Add Folder (`A`)** without duplicates, **Remove Folder (`R` in browser / `Shift+D` or `-DIR` in playlist)**, queue items with `Space`, and manage tracks with `+ADD`, `-REM`, `-DIR`, `CLR`, and `+12 DEMO`
@@ -146,6 +150,7 @@ zig build test
 | `O` / `L` | Open Multi-Drive File Browser (`G`: Drives, `A`: +Add Dir, `R`: -Rem Dir, `Space`: Queue) |
 | `Del` / `Shift+D` / `Shift+C` | Remove Track / Remove Entire Folder (`-DIR`) / Clear Playlist |
 | `D` | Load 12 Built-in FM/OPL2/Chiptune Demo Tracks |
+| `Ctrl+P` / `F4` / `G` | Open **Preferences & Settings** (auto-resume, playlist, seek, FPS, marquee, EQ) |
 | `I` / `F2` | Open **About TUI-AMP** window |
 | `?` / `F1` | Toggle Keyboard & Mouse Help Overlay |
 | `Q` / `Esc` | Quit |
@@ -172,6 +177,7 @@ tui-amp/
     ├── dsp.zig         # 10-band stereo biquad EQ, Radix-2 FFT, VU/Peak-Hold, Phase & Tracker analyzer
     ├── synth.zig       # Pure-Zig 8-channel OPL2 / RAD / FT2 FM synthesizer (12 tracks)
     ├── audio.zig       # Native Windows WinMM quad-buffered audio thread + FFmpeg/FFprobe pipeline
+    ├── config.zig      # Persistent Winamp-style config.ini & playlist.m3u8 storage
     ├── formats.zig     # Universal 165+ format registry & platform badges (Modern/Trackers/Consoles)
     ├── playlist.zig    # Playlist manager, recursive folder scanner, Windows multi-drive file browser
     └── ui.zig          # Winamp + AdTracker II layout renderer, hit-testing, Browser, Help & About modals

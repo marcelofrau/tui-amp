@@ -5,6 +5,7 @@ const dsp = @import("dsp.zig");
 const audio = @import("audio.zig");
 const pl_mod = @import("playlist.zig");
 const formats = @import("formats.zig");
+const config = @import("config.zig");
 const ui = @import("ui.zig");
 
 pub fn main(init: std.process.Init) !void {
@@ -54,6 +55,7 @@ pub fn main(init: std.process.Init) !void {
             \\  V / 1..4       Visualizers    T             Cycle 6 Retro Themes
             \\  E / P          EQ On/Preset   Tab           Focus EQ / Playlist
             \\  O              File Browser   D             Load OPL2/RAD Demo Synth
+            \\  Ctrl+P / F4    Preferences    I / F2        About TUI-AMP
             \\  ?              Help Overlay   Q             Quit
             \\
         ;
@@ -64,19 +66,17 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
 
-    // Core subsystems
+    // Core subsystems + Persistent Winamp-style State
+    var store = try config.ConfigStore.init(gpa, io, init.environ_map);
+    defer store.deinit();
+
+    var settings = store.loadSettings();
+
     var eq = dsp.GraphicEq.init();
     var analyzer = dsp.Analyzer.init();
 
     var playlist = pl_mod.Playlist.init(gpa, io);
     defer playlist.deinit();
-
-    for (cli_paths.items) |p| {
-        _ = playlist.addPath(p) catch 0;
-    }
-    if (playlist.tracks.items.len == 0 or start_demo) {
-        _ = try playlist.loadDemoTracks();
-    }
 
     var browser = try pl_mod.FileBrowser.init(gpa, io);
     defer browser.deinit();
@@ -89,17 +89,61 @@ pub fn main(init: std.process.Init) !void {
     defer term.deinit();
 
     var view = ui.AppView{};
-    if (playlist.tracks.items.len > 0) {
-        playTrackIndex(&playlist, engine, 0);
-        if (playlist.tracks.items[0].is_demo) {
-            view.setToast("12 Built-in RAD/OPL2/FT2 Tracks loaded! [O]Browse Drives [V]Vis [T]Themes");
+    applySettingsToApp(&settings, &view, &eq, engine, &playlist, &browser);
+
+    // Winamp-style startup: CLI args replace playlist; no args resumes last session & playlist!
+    if (cli_paths.items.len > 0) {
+        for (cli_paths.items) |p| {
+            _ = playlist.addPath(p) catch 0;
+        }
+        if (playlist.tracks.items.len > 0) {
+            playTrackIndexAt(&playlist, engine, 0, 0.0);
+        }
+    } else if (start_demo) {
+        _ = try playlist.loadDemoTracks();
+        if (playlist.tracks.items.len > 0) {
+            playTrackIndexAt(&playlist, engine, 0, 0.0);
+        }
+    } else {
+        var restored_pl: usize = 0;
+        if (settings.remember_playlist) {
+            restored_pl = store.loadPlaylist(&playlist);
+        }
+        const first_run_demos = (playlist.tracks.items.len == 0 and settings.auto_load_demos);
+        if (first_run_demos) {
+            _ = try playlist.loadDemoTracks();
+        }
+
+        if (playlist.tracks.items.len > 0) {
+            const target_idx: usize = if (restored_pl > 0 and settings.last_track_idx >= 0 and @as(usize, @intCast(settings.last_track_idx)) < playlist.tracks.items.len)
+                @intCast(settings.last_track_idx)
+            else
+                0;
+            const resume_sec: f64 = if (restored_pl > 0 and settings.remember_position) settings.last_pos_sec else 0.0;
+            playlist.selected_idx = target_idx;
+            playlist.current_idx = target_idx;
+
+            if (first_run_demos or (settings.auto_resume and settings.was_playing)) {
+                playTrackIndexAt(&playlist, engine, target_idx, resume_sec);
+                if (first_run_demos) {
+                    view.setToast("12 Built-in RAD/OPL2/FT2 Tracks loaded! [O]Browse Drives [F4]Settings [T]Themes");
+                } else if (resume_sec > 1.0) {
+                    view.setToast("Resumed previous Winamp session & playlist!");
+                }
+            } else if (restored_pl > 0) {
+                view.setToast("Restored last playlist — press [Space] to play, [F4] for Settings");
+            }
         }
     }
 
+    // Always persist full state & playlist on clean exit!
+    defer persistState(&store, &settings, &view, &eq, engine, &playlist, &browser);
+
     var running = true;
+    var autosave_accum: f32 = 0.0;
     var last_ts = std.Io.Timestamp.now(io, .awake);
 
-    // Main 60 FPS TUI Loop
+    // Main UI Loop (respects configured FPS cap: 30 / 60 / 120)
     while (running) {
         const now_ts = std.Io.Timestamp.now(io, .awake);
         const dt_ns = last_ts.durationTo(now_ts).nanoseconds;
@@ -115,13 +159,13 @@ pub fn main(init: std.process.Init) !void {
                     try term.resizeBuffers(sz.w, sz.h);
                 },
                 .key => |ke| {
-                    if (!handleKey(ke, &view, &playlist, &browser, engine, &eq)) {
+                    if (!handleKey(ke, &view, &playlist, &browser, engine, &eq, &settings, &store)) {
                         running = false;
                         break;
                     }
                 },
                 .mouse => |me| {
-                    handleMouse(me, &view, &playlist, &browser, engine, &eq);
+                    handleMouse(me, &view, &playlist, &browser, engine, &eq, &settings, &store);
                 },
             }
         }
@@ -132,41 +176,134 @@ pub fn main(init: std.process.Init) !void {
         // Auto-advance playlist when track finishes
         if (engine.takeTrackEnded()) {
             if (playlist.nextIndex(true)) |next_i| {
-                playTrackIndex(&playlist, engine, next_i);
+                playTrackIndexAt(&playlist, engine, next_i, 0.0);
             }
         }
 
         // Update animations & DSP real-time analyzer
         view.anim_time += dt;
-        if (engine.getState() == .playing) {
-            view.marquee_offset += dt * 7.5;
+        if (engine.getState() == .playing and settings.marquee_speed > 0) {
+            view.marquee_offset += dt * @as(f32, @floatFromInt(settings.marquee_speed));
         }
         if (view.toast_timer > 0.0) {
             view.toast_timer = @max(0.0, view.toast_timer - dt);
+        }
+
+        // Periodic background state autosave (every 10 seconds)
+        autosave_accum += dt;
+        if (autosave_accum >= 10.0) {
+            autosave_accum = 0.0;
+            persistState(&store, &settings, &view, &eq, engine, &playlist, &browser);
         }
 
         const live_override = engine.getTrackerSnapshot();
         analyzer.update(dt, engine.getState() == .playing, live_override);
 
         // Render and flush diff frame
-        ui.render(&term, &view, engine, &eq, &analyzer, &playlist, &browser);
+        ui.render(&term, &view, engine, &eq, &analyzer, &playlist, &browser, &settings, store.config_path);
         try term.flush();
 
-        // ~60 FPS frame pacing
-        term_mod.Sleep(16);
+        const sleep_ms: u32 = if (settings.fps_cap <= 35) 33 else if (settings.fps_cap >= 100) 8 else 16;
+        term_mod.Sleep(sleep_ms);
+    }
+}
+
+fn applySettingsToApp(
+    s: *const config.Settings,
+    view: *ui.AppView,
+    eq: *dsp.GraphicEq,
+    engine: *audio.AudioEngine,
+    playlist: *pl_mod.Playlist,
+    browser: *pl_mod.FileBrowser,
+) void {
+    view.theme_idx = s.theme_idx % themes.themes.len;
+    view.vis_mode = @enumFromInt(s.vis_mode % 4);
+    view.show_eq = s.show_eq;
+    view.show_pl = s.show_pl;
+    view.show_remaining = s.show_remaining;
+
+    engine.setVolume(@intCast(s.volume));
+    engine.setBalance(s.balance);
+    engine.muted.store(s.muted, .release);
+
+    playlist.shuffle = s.shuffle;
+    playlist.repeat = @enumFromInt(s.repeat % 3);
+
+    eq.enabled = s.eq_enabled;
+    eq.preset_idx = s.eq_preset % dsp.EQ_PRESETS.len;
+    eq.preamp_db = s.eq_preamp;
+    eq.gains_db = s.eq_bands;
+    eq.dirty.store(true, .release);
+
+    if (s.last_browser_dir_len > 0) {
+        browser.setDirectory(s.browserDirSlice());
+    }
+}
+
+fn syncSettingsFromApp(
+    s: *config.Settings,
+    view: *const ui.AppView,
+    eq: *const dsp.GraphicEq,
+    engine: *audio.AudioEngine,
+    playlist: *const pl_mod.Playlist,
+    browser: *const pl_mod.FileBrowser,
+) void {
+    s.theme_idx = view.theme_idx % themes.themes.len;
+    s.vis_mode = @intFromEnum(view.vis_mode);
+    s.show_eq = view.show_eq;
+    s.show_pl = view.show_pl;
+    s.show_remaining = view.show_remaining;
+
+    s.volume = engine.getVolume();
+    s.balance = engine.getBalance();
+    s.muted = engine.isMuted();
+
+    s.shuffle = playlist.shuffle;
+    s.repeat = @intFromEnum(playlist.repeat);
+
+    s.eq_enabled = eq.enabled;
+    s.eq_preset = eq.preset_idx;
+    s.eq_preamp = eq.preamp_db;
+    s.eq_bands = eq.gains_db;
+
+    s.last_track_idx = if (playlist.current_idx) |ci| @intCast(ci) else -1;
+    s.last_pos_sec = engine.getPositionSec();
+    s.was_playing = (engine.getState() == .playing);
+    if (!browser.in_drives_view) {
+        s.setBrowserDir(browser.cwd_path);
+    }
+}
+
+fn persistState(
+    store: *const config.ConfigStore,
+    s: *config.Settings,
+    view: *const ui.AppView,
+    eq: *const dsp.GraphicEq,
+    engine: *audio.AudioEngine,
+    playlist: *const pl_mod.Playlist,
+    browser: *const pl_mod.FileBrowser,
+) void {
+    syncSettingsFromApp(s, view, eq, engine, playlist, browser);
+    store.saveSettings(s);
+    if (s.remember_playlist) {
+        store.savePlaylist(playlist);
     }
 }
 
 fn playTrackIndex(playlist: *pl_mod.Playlist, engine: *audio.AudioEngine, idx: usize) void {
+    playTrackIndexAt(playlist, engine, idx, 0.0);
+}
+
+fn playTrackIndexAt(playlist: *pl_mod.Playlist, engine: *audio.AudioEngine, idx: usize, start_sec: f64) void {
     if (idx >= playlist.tracks.items.len) return;
     playlist.current_idx = idx;
     playlist.selected_idx = idx;
     const track = &playlist.tracks.items[idx];
     if (track.is_demo) {
-        engine.playDemo(track.demo_idx, 0.0);
+        engine.playDemo(track.demo_idx, start_sec);
     } else {
         playlist.probeTrack(track);
-        engine.playFile(track.path, 0.0);
+        engine.playFile(track.path, start_sec);
     }
 }
 
@@ -177,8 +314,61 @@ fn handleKey(
     browser: *pl_mod.FileBrowser,
     engine: *audio.AudioEngine,
     eq: *dsp.GraphicEq,
+    settings: *config.Settings,
+    store: *const config.ConfigStore,
 ) bool {
     if (ke.ctrl and (ke.ch == 'c' or ke.ch == 'C' or ke.ch == 3)) return false;
+    // Winamp classic Ctrl+P opens/closes Preferences!
+    if (ke.ctrl and (ke.ch == 'p' or ke.ch == 'P' or ke.ch == 16)) {
+        view.show_settings = !view.show_settings;
+        if (view.show_settings) {
+            view.show_about = false;
+            view.show_help = false;
+            browser.open = false;
+        }
+        return true;
+    }
+
+    // Modal: Preferences / Settings
+    if (view.show_settings) {
+        switch (ke.code) {
+            .escape, .f4 => {
+                persistState(store, settings, view, eq, engine, playlist, browser);
+                view.show_settings = false;
+            },
+            .up => {
+                if (view.settings_selected > 0) view.settings_selected -= 1;
+            },
+            .down => {
+                if (view.settings_selected + 1 < ui.SETTINGS_COUNT) view.settings_selected += 1;
+            },
+            .left => adjustSettingItem(view.settings_selected, -1, settings, view, eq),
+            .right, .enter => adjustSettingItem(view.settings_selected, 1, settings, view, eq),
+            .char => {
+                const raw: u8 = if (ke.ch < 128) @intCast(ke.ch) else 0;
+                const c = std.ascii.toLower(raw);
+                if (c == 'q' or c == 'g') {
+                    persistState(store, settings, view, eq, engine, playlist, browser);
+                    view.show_settings = false;
+                } else if (c == 'j') {
+                    if (view.settings_selected + 1 < ui.SETTINGS_COUNT) view.settings_selected += 1;
+                } else if (c == 'k') {
+                    if (view.settings_selected > 0) view.settings_selected -= 1;
+                } else if (c == ' ') {
+                    adjustSettingItem(view.settings_selected, 1, settings, view, eq);
+                } else if (c == 's') {
+                    persistState(store, settings, view, eq, engine, playlist, browser);
+                    view.setToast("Settings & playlist saved to config.ini!");
+                } else if (c == 'r') {
+                    settings.resetDefaults();
+                    applySettingsToApp(settings, view, eq, engine, playlist, browser);
+                    view.setToast("Preferences reset to defaults");
+                }
+            },
+            else => {},
+        }
+        return true;
+    }
 
     // Modal: About overlay
     if (view.show_about) {
@@ -330,7 +520,8 @@ fn handleKey(
                 if (view.eq_selected_col > 0) view.eq_selected_col -= 1;
             } else {
                 const pos = engine.getPositionSec();
-                engine.seekTo(@max(0.0, pos - 5.0));
+                const step_f: f64 = @floatFromInt(settings.seek_step_sec);
+                engine.seekTo(@max(0.0, pos - step_f));
             }
             return true;
         },
@@ -341,7 +532,8 @@ fn handleKey(
                 if (view.eq_selected_col < dsp.NUM_EQ_BANDS) view.eq_selected_col += 1;
             } else {
                 const pos = engine.getPositionSec();
-                engine.seekTo(pos + 5.0);
+                const step_f: f64 = @floatFromInt(settings.seek_step_sec);
+                engine.seekTo(pos + step_f);
             }
             return true;
         },
@@ -361,6 +553,10 @@ fn handleKey(
         },
         .f2 => {
             view.show_about = !view.show_about;
+            return true;
+        },
+        .f4 => {
+            view.show_settings = !view.show_settings;
             return true;
         },
         .char => {
@@ -479,6 +675,9 @@ fn handleKey(
                 'i' => {
                     view.show_about = !view.show_about;
                 },
+                'g' => {
+                    view.show_settings = !view.show_settings;
+                },
                 'j' => {
                     if (view.focus == .playlist and playlist.selected_idx + 1 < playlist.tracks.items.len) {
                         playlist.selected_idx += 1;
@@ -592,6 +791,62 @@ fn playlistRemoveFolderAction(
     }
 }
 
+fn adjustSettingItem(idx: usize, dir: i32, s: *config.Settings, view: *ui.AppView, eq: *dsp.GraphicEq) void {
+    const fwd = (dir >= 0);
+    switch (idx) {
+        0 => {
+            const n = themes.themes.len;
+            view.theme_idx = if (fwd) (view.theme_idx + 1) % n else (view.theme_idx + n - 1) % n;
+        },
+        1 => {
+            const cur = @intFromEnum(view.vis_mode);
+            view.vis_mode = @enumFromInt(if (fwd) (cur + 1) % 4 else (cur + 3) % 4);
+        },
+        2 => s.auto_resume = !s.auto_resume,
+        3 => s.remember_position = !s.remember_position,
+        4 => s.remember_playlist = !s.remember_playlist,
+        5 => s.auto_load_demos = !s.auto_load_demos,
+        6 => eq.enabled = !eq.enabled,
+        7 => {
+            const n = dsp.EQ_PRESETS.len;
+            const next_p = if (fwd) (eq.preset_idx + 1) % n else (eq.preset_idx + n - 1) % n;
+            eq.applyPreset(next_p);
+        },
+        8 => {
+            const steps = [_]u32{ 1, 2, 5, 10, 15, 30 };
+            var cur_i: usize = 2;
+            for (steps, 0..) |v, i| {
+                if (v == s.seek_step_sec) cur_i = i;
+            }
+            const next_i = if (fwd) (cur_i + 1) % steps.len else (cur_i + steps.len - 1) % steps.len;
+            s.seek_step_sec = steps[next_i];
+        },
+        9 => {
+            const speeds = [_]u32{ 0, 4, 8, 14 };
+            var cur_i: usize = 2;
+            for (speeds, 0..) |v, i| {
+                if (v == s.marquee_speed) cur_i = i;
+            }
+            const next_i = if (fwd) (cur_i + 1) % speeds.len else (cur_i + speeds.len - 1) % speeds.len;
+            s.marquee_speed = speeds[next_i];
+        },
+        10 => s.vu_peak_hold = !s.vu_peak_hold,
+        11 => {
+            const fps_opts = [_]u32{ 30, 60, 120 };
+            var cur_i: usize = 1;
+            for (fps_opts, 0..) |v, i| {
+                if (v == s.fps_cap) cur_i = i;
+            }
+            const next_i = if (fwd) (cur_i + 1) % fps_opts.len else (cur_i + fps_opts.len - 1) % fps_opts.len;
+            s.fps_cap = fps_opts[next_i];
+        },
+        12 => view.show_eq = !view.show_eq,
+        13 => view.show_pl = !view.show_pl,
+        14 => view.show_remaining = !view.show_remaining,
+        else => {},
+    }
+}
+
 fn handleMouse(
     me: term_mod.MouseEvent,
     view: *ui.AppView,
@@ -599,10 +854,42 @@ fn handleMouse(
     browser: *pl_mod.FileBrowser,
     engine: *audio.AudioEngine,
     eq: *dsp.GraphicEq,
+    settings: *config.Settings,
+    store: *const config.ConfigStore,
 ) void {
     const mx: i32 = @intCast(me.x);
     const my: i32 = @intCast(me.y);
     const h = &view.hits;
+
+    if (view.show_settings) {
+        if (me.kind == .wheel_up and view.settings_selected > 0) view.settings_selected -= 1;
+        if (me.kind == .wheel_down and view.settings_selected + 1 < ui.SETTINGS_COUNT) view.settings_selected += 1;
+        if (me.kind == .left_down or me.kind == .double_click) {
+            if (h.cfg_btn_close.contains(mx, my)) {
+                persistState(store, settings, view, eq, engine, playlist, browser);
+                view.show_settings = false;
+                return;
+            } else if (h.cfg_btn_save.contains(mx, my)) {
+                persistState(store, settings, view, eq, engine, playlist, browser);
+                view.setToast("Settings & playlist saved to config.ini!");
+                return;
+            } else if (h.cfg_btn_reset.contains(mx, my)) {
+                settings.resetDefaults();
+                applySettingsToApp(settings, view, eq, engine, playlist, browser);
+                view.setToast("Preferences reset to defaults");
+                return;
+            } else if (h.cfg_list.contains(mx, my)) {
+                const rel: usize = @intCast(my - h.cfg_list.y);
+                const idx = view.settings_scroll + rel;
+                if (idx < ui.SETTINGS_COUNT) {
+                    view.settings_selected = idx;
+                    adjustSettingItem(idx, 1, settings, view, eq);
+                }
+                return;
+            }
+        }
+        return;
+    }
 
     if (view.show_about) {
         if (me.kind == .left_down) view.show_about = false;
@@ -799,6 +1086,8 @@ fn handleMouse(
         engine.stop();
         playlist.clear();
         view.setToast("Playlist cleared");
+    } else if (h.btn_settings.contains(mx, my)) {
+        view.show_settings = !view.show_settings;
     } else if (h.btn_about.contains(mx, my)) {
         view.show_about = !view.show_about;
     } else if (h.btn_help.contains(mx, my)) {
@@ -878,26 +1167,56 @@ test "synth, dsp analyzer, and full UI render across all visualizers and themes"
 
     const sizes = [_][2]u16{ .{ 60, 20 }, .{ 100, 30 }, .{ 140, 40 } };
     var view = ui.AppView{};
+    var settings = config.Settings{};
     for (sizes) |sz| {
         try term.resizeBuffers(sz[0], sz[1]);
         for (0..themes.themes.len) |ti| {
             view.theme_idx = ti;
             for (0..4) |vm| {
                 view.vis_mode = @enumFromInt(vm);
-                ui.render(&term, &view, engine, &eq, &analyzer, &playlist, &browser);
+                ui.render(&term, &view, engine, &eq, &analyzer, &playlist, &browser, &settings, "config.ini");
             }
         }
     }
-    // Also exercise modal overlays
+    // Also exercise modal overlays (Settings, About, Help, Drives Browser)
+    view.show_settings = true;
+    ui.render(&term, &view, engine, &eq, &analyzer, &playlist, &browser, &settings, "config.ini");
+    view.show_settings = false;
     view.show_about = true;
-    ui.render(&term, &view, engine, &eq, &analyzer, &playlist, &browser);
+    ui.render(&term, &view, engine, &eq, &analyzer, &playlist, &browser, &settings, "config.ini");
     view.show_about = false;
     view.show_help = true;
-    ui.render(&term, &view, engine, &eq, &analyzer, &playlist, &browser);
+    ui.render(&term, &view, engine, &eq, &analyzer, &playlist, &browser, &settings, "config.ini");
     view.show_help = false;
     // Render Drives view in File Browser modal
     browser.open = true;
-    ui.render(&term, &view, engine, &eq, &analyzer, &playlist, &browser);
+    ui.render(&term, &view, engine, &eq, &analyzer, &playlist, &browser, &settings, "config.ini");
+
+    // Verify Settings + M3U8 Playlist persistence round-trip
+    var test_store = try config.ConfigStore.initInDir(gpa, io, ".zig-cache/test-config");
+    defer test_store.deinit();
+    settings.theme_idx = 2;
+    settings.vis_mode = 3;
+    settings.volume = 67;
+    settings.seek_step_sec = 10;
+    settings.last_track_idx = 4;
+    settings.last_pos_sec = 42.5;
+    settings.was_playing = true;
+    test_store.saveSettings(&settings);
+    test_store.savePlaylist(&playlist);
+
+    const loaded_s = test_store.loadSettings();
+    try std.testing.expectEqual(@as(usize, 2), loaded_s.theme_idx);
+    try std.testing.expectEqual(@as(u8, 3), loaded_s.vis_mode);
+    try std.testing.expectEqual(@as(u32, 67), loaded_s.volume);
+    try std.testing.expectEqual(@as(u32, 10), loaded_s.seek_step_sec);
+    try std.testing.expectEqual(@as(i32, 4), loaded_s.last_track_idx);
+    try std.testing.expect(loaded_s.last_pos_sec > 42.0 and loaded_s.last_pos_sec < 43.0);
+
+    var reloaded_pl = pl_mod.Playlist.init(gpa, io);
+    defer reloaded_pl.deinit();
+    const pl_n = test_store.loadPlaylist(&reloaded_pl);
+    try std.testing.expectEqual(@as(usize, 12), pl_n);
 
     // Verify Windows folder prefix matching & removeFolder behavior
     try std.testing.expect(pl_mod.pathIsInsideFolder("H:\\Music\\Rock\\song.mp3", "h:\\music"));

@@ -5,6 +5,7 @@ const dsp = @import("dsp.zig");
 const audio = @import("audio.zig");
 const pl_mod = @import("playlist.zig");
 const formats = @import("formats.zig");
+const config = @import("config.zig");
 
 const Terminal = term_mod.Terminal;
 const BrailleCanvas = term_mod.BrailleCanvas;
@@ -65,6 +66,7 @@ pub const HitMap = struct {
     btn_eq_preset: Rect = .{},
     btn_help: Rect = .{},
     btn_about: Rect = .{},
+    btn_settings: Rect = .{},
     btn_demo: Rect = .{},
     btn_sub_prev: Rect = .{},
     btn_sub_next: Rect = .{},
@@ -86,7 +88,13 @@ pub const HitMap = struct {
     br_btn_add_dir: Rect = .{},
     br_btn_rem_dir: Rect = .{},
     br_btn_close: Rect = .{},
+    cfg_list: Rect = .{},
+    cfg_btn_save: Rect = .{},
+    cfg_btn_reset: Rect = .{},
+    cfg_btn_close: Rect = .{},
 };
+
+pub const SETTINGS_COUNT: usize = 15;
 
 pub const AppView = struct {
     theme_idx: usize = 0,
@@ -97,6 +105,9 @@ pub const AppView = struct {
     show_remaining: bool = false,
     show_help: bool = false,
     show_about: bool = false,
+    show_settings: bool = false,
+    settings_selected: usize = 0,
+    settings_scroll: usize = 0,
     eq_selected_col: usize = 0, // 0 = preamp, 1..10 = bands 0..9
     marquee_offset: f32 = 0.0,
     anim_time: f32 = 0.0,
@@ -132,6 +143,8 @@ pub fn render(
     analyzer: *const dsp.Analyzer,
     playlist: *pl_mod.Playlist,
     browser: *pl_mod.FileBrowser,
+    settings: *const config.Settings,
+    config_path: []const u8,
 ) void {
     view.hits = .{};
     const th = view.theme();
@@ -168,7 +181,7 @@ pub fn render(
     const bottom_h = h - bottom_y - status_h;
 
     drawMainDeck(term, view, engine, analyzer, playlist, browser.open, th, 0, 0, w, main_h);
-    drawVisualizerDeck(term, view, engine, analyzer, th, 0, main_h, w, vis_h);
+    drawVisualizerDeck(term, view, engine, analyzer, settings, th, 0, main_h, w, vis_h);
 
     if (show_bottom and bottom_h >= 6) {
         if (view.show_eq and view.show_pl and w >= 102) {
@@ -188,6 +201,8 @@ pub fn render(
     // Modals rendered on top
     if (browser.open) {
         drawBrowserModal(term, view, browser, th, w, h);
+    } else if (view.show_settings) {
+        drawSettingsModal(term, view, settings, eq, config_path, th, w, h);
     } else if (view.show_about) {
         drawAboutModal(term, view, th, w, h);
     } else if (view.show_help) {
@@ -495,10 +510,17 @@ fn drawMainDeck(
     if (tx + 9 < x + w - 2) {
         tx += drawChipButton(term, tx, ty, "DEMO", engine.is_demo_active.load(.acquire), th, th.chassis_bg, &view.hits.btn_demo) + 1;
     }
-    if (tx + 19 < x + w - 2) {
+    if (tx + 28 < x + w - 2) {
         const help_w = 8; // ? HELP
         const about_w = 9; // i ABOUT
+        const cfg_w = 8; //  CFG
+        _ = drawChipButton(term, x + w - 2 - help_w - 1 - about_w - 1 - cfg_w, ty, " CFG", view.show_settings, th, th.chassis_bg, &view.hits.btn_settings);
         _ = drawChipButton(term, x + w - 2 - help_w - 1 - about_w, ty, "i ABOUT", view.show_about, th, th.chassis_bg, &view.hits.btn_about);
+        _ = drawChipButton(term, x + w - 2 - help_w, ty, "? HELP", view.show_help, th, th.chassis_bg, &view.hits.btn_help);
+    } else if (tx + 19 < x + w - 2) {
+        const help_w = 8;
+        const cfg_w = 8;
+        _ = drawChipButton(term, x + w - 2 - help_w - 1 - cfg_w, ty, " CFG", view.show_settings, th, th.chassis_bg, &view.hits.btn_settings);
         _ = drawChipButton(term, x + w - 2 - help_w, ty, "? HELP", view.show_help, th, th.chassis_bg, &view.hits.btn_help);
     } else if (tx + 9 < x + w - 2) {
         _ = drawChipButton(term, x + w - 10, ty, "? HELP", view.show_help, th, th.chassis_bg, &view.hits.btn_help);
@@ -553,6 +575,7 @@ fn drawVisualizerDeck(
     view: *AppView,
     engine: *audio.AudioEngine,
     analyzer: *const dsp.Analyzer,
+    settings: *const config.Settings,
     th: *const Theme,
     x: i32,
     y: i32,
@@ -611,13 +634,13 @@ fn drawVisualizerDeck(
         // L VU Meter
         var db_buf: [16]u8 = undefined;
         _ = term.putStr(inner_x, vu_y + 1, 4, "VU L", th.scope_l, th.chassis_alt, true);
-        term.drawSmoothHBar(inner_x + 5, vu_y + 1, vu_bar_w, analyzer.vu_l, analyzer.peak_l, th, th.lcd_bg);
+        term.drawSmoothHBar(inner_x + 5, vu_y + 1, vu_bar_w, analyzer.vu_l, if (settings.vu_peak_hold) analyzer.peak_l else 0.0, th, th.lcd_bg);
         const dbl_s = std.fmt.bufPrint(&db_buf, " {d:>5.1}", .{analyzer.db_l}) catch " -48.0";
         _ = term.putStr(inner_x + 5 + vu_bar_w, vu_y + 1, 7, dbl_s, if (analyzer.db_l > -3.0) th.vu_peak else th.lcd_fg, th.chassis_alt, true);
 
         // R VU Meter
         _ = term.putStr(inner_x, vu_y + 2, 4, "VU R", th.scope_r, th.chassis_alt, true);
-        term.drawSmoothHBar(inner_x + 5, vu_y + 2, vu_bar_w, analyzer.vu_r, analyzer.peak_r, th, th.lcd_bg);
+        term.drawSmoothHBar(inner_x + 5, vu_y + 2, vu_bar_w, analyzer.vu_r, if (settings.vu_peak_hold) analyzer.peak_r else 0.0, th, th.lcd_bg);
         const dbr_s = std.fmt.bufPrint(&db_buf, " {d:>5.1}", .{analyzer.db_r}) catch " -48.0";
         _ = term.putStr(inner_x + 5 + vu_bar_w, vu_y + 2, 7, dbr_s, if (analyzer.db_r > -3.0) th.vu_peak else th.lcd_fg, th.chassis_alt, true);
 
@@ -1199,7 +1222,7 @@ fn drawStatusBar(
     } else if (err_s.len > 0) {
         _ = term.putStr(cx + 1, y, w - cx - 2, err_s, th.vu_peak, th.bg_outer, true);
     } else {
-        const hints = " [Space]Play [V]Vis [T]Theme [P]Preset [O]Open [I]About [?]Help [Q]Quit";
+        const hints = " [Space]Play [V]Vis [T]Theme [O]Open [Ctrl+P/F4]Settings [I]About [?]Help [Q]Quit";
         _ = term.putStr(cx, y, w - cx - 11, hints, th.text_muted, th.bg_outer, false);
     }
 
@@ -1306,6 +1329,7 @@ fn drawHelpModal(term: *Terminal, th: *const Theme, w: i32, h: i32) void {
         "    In Playlist: Del     Remove Track    Shift+D: Remove Folder   Shift+C: Clear",
         "    D                    Load 12 Built-in RAD / AdLib OPL2 / FT2 Demo Tracks",
         "    I / F2               About TUI-AMP (Author, Credits, Tech Stack & GPLv3)",
+        "    Ctrl+P / F4 / G      Preferences & Settings (Resume, Playlist, FPS, Seek)",
         "    Mouse                Click buttons, drag Seek/Vol/Balance/EQ, scroll PL!",
         "    Q / Esc              Quit TUI-AMP",
     };
@@ -1419,4 +1443,139 @@ fn drawAboutModal(term: *Terminal, view: *const AppView, th: *const Theme, w: i3
     const fmsg = "  \"It really whips the terminal's llama!\"  [Esc / I / Click to Close]  ";
     const fox = mx + @max(9, @divTrunc(mw - @as(i32, @intCast(fmsg.len)), 2));
     _ = term.putStr(fox, foot_y, mw - 18, fmsg, th.lcd_fg, th.chassis_bg, true);
+}
+
+fn drawSettingsModal(
+    term: *Terminal,
+    view: *AppView,
+    settings: *const config.Settings,
+    eq: *const dsp.GraphicEq,
+    config_path: []const u8,
+    th: *const Theme,
+    w: i32,
+    h: i32,
+) void {
+    const mw: i32 = @min(w - 4, 82);
+    const mh: i32 = @min(h - 2, 24);
+    const mx = @divTrunc(w - mw, 2);
+    const my = @divTrunc(h - mh, 2);
+
+    term.drawBevelBox(mx, my, mw, mh, th.chassis_bg, th.bevel_hi, th.bevel_lo);
+    drawTitleBar(term, th, mx + 1, my, mw - 2, "TUI-AMP // PREFERENCES & SETTINGS", "[ESC/F4] CLOSE", true);
+
+    // Top action bar: SAVE NOW | RESET DEFAULTS | CLOSE
+    var bx = mx + 2;
+    bx += drawChipButton(term, bx, my + 1, "󰆓 SAVE NOW", true, th, th.chassis_bg, &view.hits.cfg_btn_save) + 1;
+    bx += drawChipButton(term, bx, my + 1, "󰑓 RESET DEFAULTS", false, th, th.chassis_bg, &view.hits.cfg_btn_reset) + 1;
+    _ = drawChipButton(term, mx + mw - 9, my + 1, "CLOSE", false, th, th.chassis_bg, &view.hits.cfg_btn_close);
+
+    // Settings list recessed LCD
+    const lx = mx + 2;
+    const ly = my + 2;
+    const lw = mw - 4;
+    const lh = mh - 5;
+    if (lh < 4) return;
+    term.drawLcdBox(lx, ly, lw, lh, th.lcd_bg, th.bevel_hi, th.bevel_lo);
+
+    const vis_rows: usize = @intCast(@max(1, lh - 2));
+    view.hits.cfg_list = .{ .x = lx + 1, .y = ly + 1, .w = lw - 2, .h = @intCast(vis_rows) };
+
+    if (view.settings_selected < view.settings_scroll) {
+        view.settings_scroll = view.settings_selected;
+    } else if (view.settings_selected >= view.settings_scroll + vis_rows) {
+        view.settings_scroll = view.settings_selected + 1 - vis_rows;
+    }
+
+    const labels = [SETTINGS_COUNT][]const u8{
+        "Theme / Retro Skin",
+        "Visualizer Mode",
+        "Auto-Resume Playback on Startup",
+        "Remember Last Track Position",
+        "Remember Last Playlist (M3U8)",
+        "Auto-Load 12 Demo Tracks if Empty",
+        "10-Band Graphic Equalizer",
+        "Equalizer Preset",
+        "Seek Step Duration (Left/Right)",
+        "Marquee Title Scroll Speed",
+        "VU Meter Floating Peak-Hold LEDs",
+        "Target UI Frame Rate",
+        "Show Equalizer Panel",
+        "Show Playlist Panel",
+        "LCD Time Display Mode",
+    };
+
+    var vbuf: [48]u8 = undefined;
+    for (0..vis_rows) |r| {
+        const idx = view.settings_scroll + r;
+        if (idx >= SETTINGS_COUNT) break;
+        const is_sel = (idx == view.settings_selected);
+        const ry = ly + 1 + @as(i32, @intCast(r));
+        const row_bg = if (is_sel) th.sel_bg else th.lcd_bg;
+        const row_fg = if (is_sel) th.sel_fg else th.text_primary;
+
+        term.fillRect(lx + 1, ry, lw - 2, 1, ' ', row_fg, row_bg);
+        _ = term.putStr(lx + 2, ry, 2, if (is_sel) "▶" else " ", th.text_highlight, row_bg, true);
+        _ = term.putStr(lx + 4, ry, lw - 32, labels[idx], row_fg, row_bg, is_sel);
+
+        var is_bool_on: ?bool = null;
+        const val_str: []const u8 = switch (idx) {
+            0 => themes.themes[view.theme_idx % themes.themes.len].name,
+            1 => view.vis_mode.label(),
+            2 => blk: {
+                is_bool_on = settings.auto_resume;
+                break :blk if (settings.auto_resume) "ON" else "OFF";
+            },
+            3 => blk: {
+                is_bool_on = settings.remember_position;
+                break :blk if (settings.remember_position) "ON" else "OFF";
+            },
+            4 => blk: {
+                is_bool_on = settings.remember_playlist;
+                break :blk if (settings.remember_playlist) "ON" else "OFF";
+            },
+            5 => blk: {
+                is_bool_on = settings.auto_load_demos;
+                break :blk if (settings.auto_load_demos) "ON" else "OFF";
+            },
+            6 => blk: {
+                is_bool_on = eq.enabled;
+                break :blk if (eq.enabled) "ON" else "BYPASS";
+            },
+            7 => dsp.EQ_PRESETS[eq.preset_idx % dsp.EQ_PRESETS.len].name,
+            8 => std.fmt.bufPrint(&vbuf, "{d} sec", .{settings.seek_step_sec}) catch "5 sec",
+            9 => switch (settings.marquee_speed) {
+                0 => "OFF (Static)",
+                1...5 => "Slow",
+                6...10 => "Classic",
+                else => "Fast",
+            },
+            10 => blk: {
+                is_bool_on = settings.vu_peak_hold;
+                break :blk if (settings.vu_peak_hold) "ON" else "OFF";
+            },
+            11 => std.fmt.bufPrint(&vbuf, "{d} FPS", .{settings.fps_cap}) catch "60 FPS",
+            12 => blk: {
+                is_bool_on = view.show_eq;
+                break :blk if (view.show_eq) "SHOWN" else "HIDDEN";
+            },
+            13 => blk: {
+                is_bool_on = view.show_pl;
+                break :blk if (view.show_pl) "SHOWN" else "HIDDEN";
+            },
+            14 => if (view.show_remaining) "Remaining (-MM:SS)" else "Elapsed (MM:SS)",
+            else => "",
+        };
+
+        const chip_bg = if (is_bool_on) |on| (if (on) th.btn_active_bg else th.btn_bg) else th.pill_secondary_bg;
+        const chip_fg = if (is_bool_on) |on| (if (on) th.btn_active_fg else th.text_muted) else th.pill_secondary_fg;
+        const chip_w: i32 = @as(i32, @intCast(val_str.len)) + 2;
+        const vx = lx + lw - 2 - chip_w;
+        _ = term.drawRoundedChip(vx, ry, val_str, chip_fg, chip_bg, row_bg, is_sel or (is_bool_on orelse false));
+    }
+
+    // Bottom info: config file path + instructions
+    var pbuf: [160]u8 = undefined;
+    const path_lbl = std.fmt.bufPrint(&pbuf, " Config: {s}", .{config_path}) catch " Config: config.ini";
+    _ = term.putStr(mx + 2, my + mh - 3, mw - 4, path_lbl, th.lcd_accent, th.chassis_bg, false);
+    _ = term.putStr(mx + 2, my + mh - 2, mw - 4, " [Up/Down] Select   [Left/Right/Enter/Click] Change Value   [S] Save   [Esc] Close", th.text_muted, th.chassis_bg, false);
 }

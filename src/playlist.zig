@@ -136,32 +136,37 @@ pub const Playlist = struct {
         return false;
     }
 
+    pub fn addSingleDemo(self: *Playlist, idx: usize) !bool {
+        if (idx >= synth.DEMO_SONGS.len or self.hasDemoIdx(idx)) return false;
+        const song = synth.DEMO_SONGS[idx];
+        var codec_arr = [8]u8{ 'R', 'A', 'D', 0, 0, 0, 0, 0 };
+        const clen = @min(song.format_tag.len, 8);
+        @memcpy(codec_arr[0..clen], song.format_tag[0..clen]);
+
+        var path_buf: [64]u8 = undefined;
+        const demo_path = std.fmt.bufPrint(&path_buf, "demo://{s}/{d}", .{ @tagName(song.style), idx }) catch "demo://fm-synth";
+
+        const t = Track{
+            .is_demo = true,
+            .demo_idx = idx,
+            .path = try self.gpa.dupe(u8, demo_path),
+            .display_name = try self.gpa.dupe(u8, song.title),
+            .artist = try self.gpa.dupe(u8, song.artist),
+            .codec = codec_arr,
+            .codec_len = clen,
+            .duration_sec = song.duration_sec,
+            .bitrate_kbps = 1411,
+            .sample_rate = 44100,
+            .probed = true,
+        };
+        try self.tracks.append(self.gpa, t);
+        return true;
+    }
+
     pub fn loadDemoTracks(self: *Playlist) !usize {
         var added: usize = 0;
-        for (synth.DEMO_SONGS, 0..) |song, idx| {
-            if (self.hasDemoIdx(idx)) continue;
-            var codec_arr = [8]u8{ 'R', 'A', 'D', 0, 0, 0, 0, 0 };
-            const clen = @min(song.format_tag.len, 8);
-            @memcpy(codec_arr[0..clen], song.format_tag[0..clen]);
-
-            var path_buf: [64]u8 = undefined;
-            const demo_path = std.fmt.bufPrint(&path_buf, "demo://{s}/{d}", .{ @tagName(song.style), idx }) catch "demo://fm-synth";
-
-            const t = Track{
-                .is_demo = true,
-                .demo_idx = idx,
-                .path = try self.gpa.dupe(u8, demo_path),
-                .display_name = try self.gpa.dupe(u8, song.title),
-                .artist = try self.gpa.dupe(u8, song.artist),
-                .codec = codec_arr,
-                .codec_len = clen,
-                .duration_sec = song.duration_sec,
-                .bitrate_kbps = 1411,
-                .sample_rate = 44100,
-                .probed = true,
-            };
-            try self.tracks.append(self.gpa, t);
-            added += 1;
+        for (0..synth.DEMO_SONGS.len) |idx| {
+            if (try self.addSingleDemo(idx)) added += 1;
         }
         return added;
     }
@@ -470,6 +475,21 @@ pub const FileBrowser = struct {
     pub fn showDrivesRoot(self: *FileBrowser) !void {
         self.in_drives_view = true;
         try self.refresh();
+    }
+
+    pub fn setDirectory(self: *FileBrowser, dir_path: []const u8) void {
+        if (dir_path.len == 0) return;
+        // Only apply if directory actually exists
+        if (std.Io.Dir.cwd().openDir(self.io, dir_path, .{ .iterate = true })) |d| {
+            var dir = d;
+            dir.close(self.io);
+            if (self.gpa.dupe(u8, dir_path)) |dup| {
+                self.gpa.free(self.cwd_path);
+                self.cwd_path = dup;
+                self.in_drives_view = false;
+                self.refresh() catch {};
+            } else |_| {}
+        } else |_| {}
     }
 
     pub fn refresh(self: *FileBrowser) !void {
