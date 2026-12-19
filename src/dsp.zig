@@ -249,6 +249,7 @@ pub const Analyzer = struct {
     peak_hold_l: f32 = 0.0,
     peak_hold_r: f32 = 0.0,
     phase_corr: f32 = 0.0,
+    agc_env: f32 = 0.65, // Adaptive studio reference level for quiet/loud tracks
 
     // 32-band Winamp FFT spectrum + falling peak caps
     bars: [NUM_SPECTRUM_BARS]f32 = @splat(0.0),
@@ -306,6 +307,24 @@ pub const Analyzer = struct {
     pub fn clear(self: *Analyzer) void {
         @memset(&self.ring_l, 0.0);
         @memset(&self.ring_r, 0.0);
+        self.agc_env = 0.65;
+    }
+
+    /// Studio IEC-style non-linear dB-to-bar mapping matching the VU Bridge ruler ticks:
+    /// -48->0.00, -36->0.25, -24->0.50, -12->0.68, -6->0.83, -3->0.92, 0->1.00
+    fn dbToVuNorm(db_in: f32) f32 {
+        const db = std.math.clamp(db_in, -48.0, 0.0);
+        if (db <= -24.0) {
+            return (db + 48.0) / 48.0; // -48..24 -> 0.00..0.50
+        } else if (db <= -12.0) {
+            return 0.50 + ((db + 24.0) / 12.0) * 0.18; // -24..-12 -> 0.50..0.68
+        } else if (db <= -6.0) {
+            return 0.68 + ((db + 12.0) / 6.0) * 0.15; // -12..-6 -> 0.68..0.83
+        } else if (db <= -3.0) {
+            return 0.83 + ((db + 6.0) / 3.0) * 0.09; // -6..-3 -> 0.83..0.92
+        } else {
+            return 0.92 + ((db + 3.0) / 3.0) * 0.08; // -3..0 -> 0.92..1.00
+        }
     }
 
     pub fn update(self: *Analyzer, dt_in: f32, is_playing: bool, override: ?TrackerLiveOverride) void {
@@ -352,23 +371,32 @@ pub const Analyzer = struct {
             self.scope_r[i] = tmp_r[trig + i];
         }
 
-        // RMS + Peak blended VU meters
+        // Adaptive reference gain so quiet MIDI/chiptune tracks AND loud mastered tracks
+        // use the full VU & FFT headroom naturally without flatlining or pumping silence
+        const frame_peak = @max(max_l, max_r);
+        if (is_playing and frame_peak > 0.03) {
+            const agc_rate = if (frame_peak > self.agc_env) (1.0 - @exp(-dt * 5.0)) else (1.0 - @exp(-dt * 0.28));
+            self.agc_env = std.math.clamp(self.agc_env + (frame_peak - self.agc_env) * agc_rate, 0.28, 0.98);
+        }
+        const meter_gain = std.math.clamp(0.98 / @max(0.30, self.agc_env), 1.0, 2.6);
+
+        // RMS + True-Peak Studio VU meters calibrated so peaks cleanly kiss 0.0 dB!
         const rms_l = @sqrt(sum_l2 / @as(f32, FFT_SIZE));
         const rms_r = @sqrt(sum_r2 / @as(f32, FFT_SIZE));
-        const blend_l = rms_l * 0.7 + max_l * 0.35;
-        const blend_r = rms_r * 0.7 + max_r * 0.35;
+        const cal_l = @min(1.0, @max(max_l, rms_l * 1.65) * meter_gain);
+        const cal_r = @min(1.0, @max(max_r, rms_r * 1.65) * meter_gain);
 
-        const target_db_l = if (blend_l > 1e-5) 20.0 * math.log10(blend_l) else -48.0;
-        const target_db_r = if (blend_r > 1e-5) 20.0 * math.log10(blend_r) else -48.0;
-        const norm_l = std.math.clamp((target_db_l + 48.0) / 48.0, 0.0, 1.0);
-        const norm_r = std.math.clamp((target_db_r + 48.0) / 48.0, 0.0, 1.0);
+        const target_db_l = if (cal_l > 1e-5) std.math.clamp(20.0 * math.log10(cal_l), -48.0, 0.0) else -48.0;
+        const target_db_r = if (cal_r > 1e-5) std.math.clamp(20.0 * math.log10(cal_r), -48.0, 0.0) else -48.0;
+        const norm_l = dbToVuNorm(target_db_l);
+        const norm_r = dbToVuNorm(target_db_r);
 
-        const attack = 1.0 - @exp(-dt * 32.0);
-        const release = 1.0 - @exp(-dt * 9.0);
+        const attack = 1.0 - @exp(-dt * 42.0);
+        const release = 1.0 - @exp(-dt * 10.0);
         self.vu_l += (norm_l - self.vu_l) * (if (norm_l > self.vu_l) attack else release);
         self.vu_r += (norm_r - self.vu_r) * (if (norm_r > self.vu_r) attack else release);
-        self.db_l = self.vu_l * 48.0 - 48.0;
-        self.db_r = self.vu_r * 48.0 - 48.0;
+        self.db_l += (target_db_l - self.db_l) * (if (target_db_l > self.db_l) attack else release);
+        self.db_r += (target_db_r - self.db_r) * (if (target_db_r > self.db_r) attack else release);
 
         // Floating peak hold LEDs
         if (self.vu_l >= self.peak_l) {
@@ -394,10 +422,10 @@ pub const Analyzer = struct {
         const target_corr = if (denom > 1e-6) std.math.clamp(sum_lr / denom, -1.0, 1.0) else 0.0;
         self.phase_corr += (target_corr - self.phase_corr) * (1.0 - @exp(-dt * 12.0));
 
-        // Run real Radix-2 Cooley-Tukey FFT
+        // Run real Radix-2 Cooley-Tukey FFT (4.0/N compensates for Hann window coherent gain of 0.5)
         fftRadix2(&self.fft_re, &self.fft_im);
 
-        const inv_n = 2.0 / @as(f32, FFT_SIZE);
+        const inv_n = (4.0 / @as(f32, FFT_SIZE)) * meter_gain;
         for (0..FFT_SIZE / 2) |k| {
             const re = self.fft_re[k];
             const im = self.fft_im[k];
@@ -420,21 +448,22 @@ pub const Analyzer = struct {
             const k1: usize = std.math.clamp(@max(k0 + 1, @as(usize, @intFromFloat(f1 / bin_hz)) + 1), k0 + 1, FFT_SIZE / 2);
 
             var peak_bin_mag: f32 = 0.0;
-            var avg_mag: f32 = 0.0;
+            var sum_sq: f32 = 0.0;
             for (k0..k1) |k| {
-                peak_bin_mag = @max(peak_bin_mag, self.fft_mag[k]);
-                avg_mag += self.fft_mag[k];
+                const m = self.fft_mag[k];
+                peak_bin_mag = @max(peak_bin_mag, m);
+                sum_sq += m * m;
             }
-            avg_mag /= @as(f32, @floatFromInt(k1 - k0));
-            const mag = peak_bin_mag * 0.65 + avg_mag * 0.35;
+            const energy_mag = @sqrt(sum_sq);
+            const mag = peak_bin_mag * 0.55 + energy_mag * 0.45;
 
-            // Perceptual high-frequency tilt (+dB boost for upper frequencies like Winamp)
-            const tilt_db = t0 * 11.0;
-            const db = if (mag > 1e-6) (20.0 * math.log10(mag) + 52.0 + tilt_db) else 0.0;
-            const target = std.math.clamp(db / 50.0, 0.0, 1.0);
+            // Perceptual high-frequency tilt + Winamp punchy 42 dB dynamic window
+            const tilt_db = t0 * 10.5;
+            const db = if (mag > 1e-6) (20.0 * math.log10(mag) + 46.0 + tilt_db) else 0.0;
+            const target = std.math.clamp(db / 40.0, 0.0, 1.0);
 
-            const bar_atk = 1.0 - @exp(-dt * 36.0);
-            const bar_rel = 1.0 - @exp(-dt * 11.0);
+            const bar_atk = 1.0 - @exp(-dt * 44.0);
+            const bar_rel = 1.0 - @exp(-dt * 12.0);
             self.bars[b] += (target - self.bars[b]) * (if (target > self.bars[b]) bar_atk else bar_rel);
 
             // Winamp-style floating peak dots with gravity
@@ -624,4 +653,26 @@ test "graphic eq boosts target band" {
     const g60 = eq.evaluateCurveDb(60.0);
     try std.testing.expect(g1k > 7.5);
     try std.testing.expect(@abs(g60) < 1.0);
+}
+
+test "VU meters and FFT spectrum reach top headroom on music-level signal" {
+    var a = Analyzer.init();
+    var buf_l: [1024]f32 = undefined;
+    var buf_r: [1024]f32 = undefined;
+    // Typical mastered / synth peak amplitude (~0.55 = -5.2 dBFS)
+    for (0..1024) |i| {
+        const t = @as(f32, @floatFromInt(i)) / SAMPLE_RATE;
+        const s = 0.35 * @sin(2.0 * math.pi * 120.0 * t) + 0.25 * @sin(2.0 * math.pi * 1200.0 * t);
+        buf_l[i] = s;
+        buf_r[i] = s;
+    }
+    for (0..12) |_| {
+        a.pushSamples(&buf_l, &buf_r);
+        a.update(0.016, true, null);
+    }
+    try std.testing.expect(a.vu_l > 0.88);
+    try std.testing.expect(a.vu_r > 0.88);
+    var max_bar: f32 = 0.0;
+    for (a.bars) |b| max_bar = @max(max_bar, b);
+    try std.testing.expect(max_bar > 0.90);
 }

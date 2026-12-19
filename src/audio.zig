@@ -1125,12 +1125,16 @@ pub const AudioEngine = struct {
         const pan_r: f32 = if (bal_f < 0.0) 1.0 + bal_f else 1.0;
 
         var dst = &self.pcm_bufs[buf_idx];
+        var vis_l: [FRAMES_PER_BUF]f32 = undefined;
+        var vis_r: [FRAMES_PER_BUF]f32 = undefined;
         for (0..FRAMES_PER_BUF) |f| {
             const eq_out = self.eq.processFrame(left_f[f], right_f[f]);
+            // Feed post-EQ, pre-volume signal to VU meters & FFT (like real Winamp / studio mixers)
+            vis_l[f] = if (muted) 0.0 else std.math.clamp(eq_out.l * pan_l, -1.0, 1.0);
+            vis_r[f] = if (muted) 0.0 else std.math.clamp(eq_out.r * pan_r, -1.0, 1.0);
+
             const ol = std.math.clamp(eq_out.l * vol_gain * pan_l, -1.0, 1.0);
             const or_ = std.math.clamp(eq_out.r * vol_gain * pan_r, -1.0, 1.0);
-            left_f[f] = ol;
-            right_f[f] = or_;
 
             const il: i16 = @intFromFloat(ol * 32767.0);
             const ir: i16 = @intFromFloat(or_ * 32767.0);
@@ -1143,7 +1147,7 @@ pub const AudioEngine = struct {
             dst[off + 3] = br[1];
         }
 
-        self.analyzer.pushSamples(&left_f, &right_f);
+        self.analyzer.pushSamples(&vis_l, &vis_r);
 
         if (comptime is_windows) {
             if (self.hwo != null) {

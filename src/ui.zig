@@ -667,7 +667,7 @@ fn drawVisualizerDeck(
             .{ .pos = 0.98, .txt = "0" },
         };
         for (marks) |m| {
-            const mx = inner_x + 4 + @as(i32, @intFromFloat(m.pos * @as(f32, @floatFromInt(vu_bar_w - 2))));
+            const mx = inner_x + 5 + @as(i32, @intFromFloat(m.pos * @as(f32, @floatFromInt(vu_bar_w - 1))));
             const mc = if (m.pos >= 0.88) th.vu_peak else th.text_muted;
             _ = term.putStr(mx, vu_y, 4, m.txt, mc, th.chassis_alt, false);
         }

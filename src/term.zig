@@ -781,10 +781,11 @@ pub const Terminal = struct {
             const norm = @as(f32, @floatFromInt(i)) / @as(f32, @floatFromInt(@max(1, width - 1)));
             const col_color = theme.vuColor(norm);
             const cell_eighths = std.math.clamp(total_eighths - i * 8, 0, 8);
-            if (i == peak_col) {
+            if (i == peak_col and cell_eighths < 8) {
                 self.setCell(x + i, y, 0x2503, theme.vu_peak, bg, true);
             } else if (cell_eighths > 0) {
-                self.setCell(x + i, y, HBARS[@intCast(cell_eighths)], col_color, bg, false);
+                const full_peak = (i == peak_col);
+                self.setCell(x + i, y, HBARS[@intCast(cell_eighths)], if (full_peak) theme.vu_peak else col_color, bg, full_peak);
             } else {
                 self.setCell(x + i, y, 0x2591, theme.vu_off, bg, false);
             }
